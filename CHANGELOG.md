@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.7.2](https://github.com/BehindTheMusicTree/github-workflows/compare/v6.7.1...v6.7.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **release-please:** retry a transient failure before arming auto-merge ([#103](https://github.com/BehindTheMusicTree/github-workflows/issues/103)) ([27f489c](https://github.com/BehindTheMusicTree/github-workflows/commit/27f489c88232430d6d80da3d2b521cc516ae2b55))
+
 ## [6.7.1](https://github.com/BehindTheMusicTree/github-workflows/compare/v6.7.0...v6.7.1) (2026-11-28)
 
 
