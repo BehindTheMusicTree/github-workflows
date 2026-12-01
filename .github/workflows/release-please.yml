@@ -101,7 +101,21 @@ jobs:
         run: |
           mapfile -t policies < <(grep '[^[:space:]]' <<< "$POLICIES" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')
           python3 ../foundation/release/reconcile-release-prs.py "${policies[@]}"
+      # release-please recomputes everything from the main HEAD and updates the open release PR, so a transient
+      # API failure is retried once instead of stranding the release PR (nothing else re-triggers this workflow).
       - id: release
+        continue-on-error: true
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.app.outputs.token }}
+          config-file: ${{ inputs.config-file }}
+          manifest-file: ${{ inputs.manifest-file }}
+          skip-github-release: true
+      - name: Wait before retrying release-please
+        if: steps.release.outcome == 'failure'
+        run: sleep 20
+      - id: release-retry
+        if: steps.release.outcome == 'failure'
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
           token: ${{ steps.app.outputs.token }}
@@ -109,10 +123,11 @@ jobs:
           manifest-file: ${{ inputs.manifest-file }}
           skip-github-release: true
       # Re-armed on every run: pushing to a release PR disarms auto-merge, and the head is pinned.
+      # Skipped when both attempts fail: arming after a partial release-please update could publish unchecked content.
       - name: Arm auto-merge on release PRs
         if: inputs.auto-merge
         working-directory: caller
         env:
           RELEASE_PR_APP_TOKEN: ${{ steps.app.outputs.token }}
-          RELEASE_PRS: ${{ steps.release.outputs.prs }}
+          RELEASE_PRS: ${{ steps.release.outcome == 'success' && steps.release.outputs.prs || steps.release-retry.outputs.prs }}
         run: python3 ../foundation/release/arm-release-pr-auto-merge.py
