@@ -6,7 +6,7 @@
     "BehindTheMusicTree/github-workflows/.github/workflows/release-tag.yml"
   ],
   "agent_config": {
-    "repo": "BehindTheMusicTree/agent-config",
+    "repo": "BehindTheMusicTree/agent-config-public",
     "tag": "v3.6.0",
     "sha": "c155f3074edc2fc25f6bce743df687aed08fc967"
   }

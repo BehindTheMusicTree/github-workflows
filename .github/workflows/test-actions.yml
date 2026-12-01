@@ -41,7 +41,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/checkout@v5
         with:
-          repository: BehindTheMusicTree/agent-config
+          repository: BehindTheMusicTree/agent-config-public
           ref: 1e199e26e8c5d8778d94547b96d42d6c075bc7e7
           path: .agent-config-engine
           persist-credentials: false
