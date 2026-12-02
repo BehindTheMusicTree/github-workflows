@@ -48,9 +48,11 @@ caller uses the limits defined by the workflow revision it references.
 [`publish-python.yml`](.github/workflows/publish-python.yml) builds exactly one wheel and
 one `.tar.gz` sdist from the caller's selected package directory (the repository root by
 default), checks their metadata, and uploads them with a SHA-256 manifest. It runs inside
-the release run of a **push to `main`**, after a `release-tag.yml` job of the same run has
-created the package's tag: pass that job's `tag` output as `release-tag`. The tag's
-dereferenced commit must be the checked-out commit and descend from `origin/main`, the
+the release run of a **push to `main`** (or of the dispatch that
+[recovers one](#recovering-a-release-push-that-produced-no-run)), after a `release-tag.yml`
+job of the same run has created the package's tag: pass that job's `tag` output as
+`release-tag`. The workflow checks out and builds the tagged commit, which on a push is the
+run's own commit. That commit must descend from `origin/main`, the
 selected release policy (default `.github/release-policy.json`) must be valid with matching
 canonical version/mirrors and populated release notes. Put the exact `package-name` in the
 policy's `outputs.packages` array. Only stable `X.Y.Z` versions are supported.
@@ -143,7 +145,7 @@ conditions explicitly:
   release publishes nothing in the run (`needs.tag-graph.outputs.tag == ''`), so the step
   makes a single attempt: the pinned version is already public and a failure is real.
 
-Use only the per-commit group `<stem>-${{ github.sha }}` with `cancel-in-progress: false`, as the
+Use only the per-commit group `<stem>-${{ inputs.release-commit || github.sha }}` with `cancel-in-progress: false`, as the
 example does: a ref-level group replaces a pending run and drops its release bump. A registry visibility delay no longer needs a rerun (see the waits above);
 **Re-run failed jobs** is only for a real failure. It reruns `publish-graph` and its
 dependents with the same `job.workflow_sha`, and `prepare` uploads the files it does not
@@ -216,6 +218,8 @@ Required organization check for every repository, run on push and pull request. 
   | CI | `<stem>-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) \|\| github.ref }}` | `${{ github.event_name == 'pull_request' }}` | default |
   | Event | `<stem>-${{ github.sha }}` | `false` | workflows in which any job calls a `release_workflows` entry of `rules.json` (the other jobs share its per-commit group); `event` exemptions |
   | Queue | `<stem>-${{ github.ref }}` | `false` | `queue` exemptions (deploys, publications) |
+
+  An event-form workflow that declares the `release-commit` `workflow_dispatch` input also accepts `<stem>-${{ inputs.release-commit || github.sha }}` (see [recovery](#recovering-a-release-push-that-produced-no-run)). Update the checker pin before adopting it.
 
   The CI group uses the PR number for every pull request event, including `closed`, and the full ref for pushes. Org conformance also accepts `<stem>-${{ github.head_ref || github.ref }}` during the rollout. Update the checker pin before switching existing caller workflows to the new group.
 
@@ -662,7 +666,7 @@ A repository releasing several independent components (for example `v*` and `gra
 
 Use the [caller example](examples/release-tag.yml), replacing its placeholder with a full **merged and reviewed commit SHA**. Every `uses:` of `release-tag.yml`, `release-github.yml`, `release-please.yml` or `publish-python.yml` from this repository in the adopter's `.github/workflows/` must carry that same SHA: the validation job fails, before any tag exists, when one differs. Align pins in a single PR; a bump of the pin is a release-workflow change like any other. Configure `RELEASE_APP_ID` and the explicitly named `RELEASE_APP_PRIVATE_KEY` secret. Install the App on the adopting repository with Contents write permission; select only adopting repositories for organization secrets. Do not pass registry credentials or `secrets: inherit`.
 
-Before enabling a caller, configure separate tag rulesets: creation permits the release App; update/deletion protection has no App bypass. The App must have no bypass of `main` protection. PR checks must cover the version and publisher changes before merge. If a repository also requires checks after merge, add those jobs in the caller's push workflow and make the reusable-workflow job depend on their successful completion with `needs`. Those checks must operate on `github.sha`, including reruns after a later push; a check of the latest branch tip is insufficient.
+Before enabling a caller, configure separate tag rulesets: creation permits the release App; update/deletion protection has no App bypass. The App must have no bypass of `main` protection. PR checks must cover the version and publisher changes before merge. If a repository also requires checks after merge, add those jobs in the caller's push workflow and make the reusable-workflow job depend on their successful completion with `needs`. Those checks must operate on `inputs.release-commit || github.sha` (they must check out that ref, so that a [recovery dispatch](#recovering-a-release-push-that-produced-no-run) checks the release commit), including reruns after a later push; a check of the latest branch tip is insufficient.
 
 Activation and changes to the contract must land in a separate push from a version bump. Activation validates the current version, mirrors and changelog but never tags it, including an existing version with no tag. A subsequent push with no bump also produces no tag. For an established contract, a bump must increase the version and leave the policy unchanged; all mirrors and its changelog section must match. The version comparison uses the push's before/after commits, never the current branch tip. Force pushes and newly created branch events fail closed.
 
@@ -672,13 +676,23 @@ Validation runs without App secrets and checks ancestry against fetched `origin/
 
 Each run creates an annotated tag object, then atomically creates its ref, checking both write responses. Verification then re-reads the tag with backoff (about 23 seconds) because GitHub reads can briefly return 404 after a write; a mismatch fails immediately, and a tag still unreadable afterwards fails with a hint to rerun the job, which then reports an existing tag. An existing lightweight or annotated tag that dereferences to the same commit is a successful retry; a tag on another commit fails. Concurrent creation is accepted only after resolving the winner to the same SHA. API failures propagate. There is no global concurrency group that can discard a pending bump. A failed API response after ref creation can be retried with the same push event; never move a tag or bump again to recover.
 
-`outputs` records the publisher contract; this tagger does not assert that those artifacts are published. For a partial publication, rerun the existing tag publisher after checking each required artifact. In a multi-package project the publisher must skip an already published identical version and distinguish registry errors from an absent package. GitHub Release creation must have one owner and wait for every required package. Do not replace a missing publisher run with an arbitrary workflow dispatch.
+`outputs` records the publisher contract; this tagger does not assert that those artifacts are published. For a partial publication, rerun the existing tag publisher after checking each required artifact. In a multi-package project the publisher must skip an already published identical version and distinguish registry errors from an absent package. GitHub Release creation must have one owner and wait for every required package. Do not replace a missing publisher run with an arbitrary workflow dispatch; the tagger's [validated recovery dispatch](#recovering-a-release-push-that-produced-no-run) is the one supported way to replay a missing release run.
 
 Run `python3 -m unittest discover -s release -p 'test_*.py'`, `bash .github/scripts/tests/release.sh`, `shellcheck .github/scripts/release.sh .github/scripts/tests/release.sh`, and `actionlint`. Tests simulate tagging and API errors without credentials or remote writes. Python 3.11+ is required. Repository-specific publisher recovery and a live App run are adoption checks, beyond the local foundation tests.
 
 ### GitHub-only publisher and package recovery
 
-**GitHub-only policies are published by `release-tag.yml` itself.** After the tag job, a `publish` job (same pinned commit) validates the tag and creates the GitHub Release when the policy declares `github_release: true` and no `packages`. A separate tag-triggered `publish.yml` is then unnecessary and should be deleted: it re-validated the changelog with its own pin, so a pin older than the tagging one could reject a tag that was already immutable (`exactly one versioned changelog section required`) with no way to recover. The caller job needs `permissions: contents: write` (GitHub checks it statically, even for policies that skip publication). Recovery is "Re-run failed jobs" on the push run, which keeps the same pin and treats an existing tag or release as success. Package policies keep their own publisher.
+**GitHub-only policies are published by `release-tag.yml` itself.** After the tag job, a `publish` job (same pinned commit) validates the tag and creates the GitHub Release when the policy declares `github_release: true` and no `packages`. A separate tag-triggered `publish.yml` is then unnecessary and should be deleted: it re-validated the changelog with its own pin, so a pin older than the tagging one could reject a tag that was already immutable (`exactly one versioned changelog section required`) with no way to recover. The caller job needs `permissions: contents: write` (GitHub checks it statically, even for policies that skip publication). When the push run exists, recovery is "Re-run failed jobs" on it, which keeps the same pin and treats an existing tag or release as success; when GitHub created no run, use the [recovery dispatch](#recovering-a-release-push-that-produced-no-run). Package policies keep their own publisher.
+
+### Recovering a release push that produced no run
+
+A release tag only exists if a push run saw the release commit. If GitHub created no run for that push (for example during an Actions outage), there is nothing to re-run, the tag rulesets forbid a manual tag, and release-please fails reconciliation on the merged release PR, printing the command to run. Dispatch the caller workflow on `main` with the full SHA of the release commit:
+
+```sh
+gh workflow run <caller>.yml --ref main -f release-commit=<sha>
+```
+
+The run replays the lost push: it validates the range `parent..commit` with the same release policies, using the workflow pins of `main`'s head, then tags and publishes that commit. It is idempotent: an existing tag or GitHub Release on the same commit counts as success, and a commit without a version bump releases nothing. The commit must have exactly one parent and be on the first-parent history of `main`, as every squash merge is. The caller needs the `workflow_dispatch` trigger and the concurrency group shown in the [examples](examples/release-please.yml).
 
 **Deprecated:** `release-github.yml`, and the pattern of a tag-push workflow that calls it, remain only for callers not yet migrated (currently `the-music-tree-pipelines`, `hear-the-music-tree-api` and `python-project-standards`); its pin must equal the tagging pin. New adopters use the [release-please callers](examples/release-please.yml). Removal is planned for a future major version, once those callers have migrated.
 
@@ -714,13 +728,13 @@ publisher job and retain its npm OIDC configuration and runtime.
 
 Two Apps keep the duties apart: the tag App (`RELEASE_APP_ID`, Contents write, sole bypass of the tag-creation ruleset) and a preparation App (`RELEASE_PR_APP_ID` and the `RELEASE_PR_APP_PRIVATE_KEY` secret: Contents, Pull requests and Issues write, **no** ruleset bypass). Both are declared in `github-config`; an org admin creates and installs the preparation App. The tag rulesets must cover the prefix of every policy (for example `graph-v*`).
 
-Each run first reconciles merged release PRs. `skip-github-release` leaves them labelled `autorelease: pending`, and release-please aborts every later run while one exists. [`release/reconcile-release-prs.py`](release/reconcile-release-prs.py) verifies, for each such merged PR, that it was squash merged into a single parent commit, that the release policies see a release on it, and that each expected tag exists on that exact commit, and that any GitHub Release declared by policy has been published. It then adds `autorelease: tagged` and removes `autorelease: pending`. Reconciliation fails if these checks fail. If a tag or GitHub Release is missing, let the release run finish or retry its failed jobs first. A later push to `main` may reach reconciliation while the preceding release is still publishing. The pending label prevents it from advancing the next release. Before adopting, relabel any stale merged release PR still carrying `autorelease: pending` (for example one merged before adoption or without a squash): reconciliation fails closed on it until it is handled by hand.
+Each run first reconciles merged release PRs. `skip-github-release` leaves them labelled `autorelease: pending`, and release-please aborts every later run while one exists. [`release/reconcile-release-prs.py`](release/reconcile-release-prs.py) verifies, for each such merged PR, that it was squash merged into a single parent commit, that the release policies see a release on it, and that each expected tag exists on that exact commit, and that any GitHub Release declared by policy has been published. It then adds `autorelease: tagged` and removes `autorelease: pending`. Reconciliation fails if these checks fail. If a tag or GitHub Release is missing, let the release run finish or retry its failed jobs first; if the release push produced no run at all, [dispatch the recovery](#recovering-a-release-push-that-produced-no-run). A later push to `main` may reach reconciliation while the preceding release is still publishing. The pending label prevents it from advancing the next release. Before adopting, relabel any stale merged release PR still carrying `autorelease: pending` (for example one merged before adoption or without a squash): reconciliation fails closed on it until it is handled by hand.
 
 Adopting:
 
 1. Commit `release-please-config.json` and `.release-please-manifest.json` ([config](examples/release-please-config.json), [manifest](examples/.release-please-manifest.json)) with the manifest at the current versions, and one release policy per component ([root](examples/release-policy.json), [graph](examples/graph-release-policy.json)). The `.` package uses `simple` with `version-file`, `include-component-in-tag: false` and `exclude-paths` for the other components.
 2. Remove the `## [Unreleased]` section from each changelog: release-please inserts its section above it, which would leave the entries stranded below.
-3. Replace the `release-tag.yml` caller by the [combined caller](examples/release-please.yml): one tagging job per policy, then `release-please` with `needs` on all of them, so tags exist before reconciliation. Pin every `uses` (including any remaining publisher) to the same merged commit SHA; `release-tag.yml` enforces it. When one component is a published Python package that another component installs from PyPI, use the [published-package variant](examples/release-please-python.yml) instead.
+3. Replace the `release-tag.yml` caller by the [combined caller](examples/release-please.yml): one tagging job per policy, then `release-please` with `needs` on all of them, so tags exist before reconciliation. Keep its `workflow_dispatch` trigger with the `release-commit` input and its concurrency group `<stem>-${{ inputs.release-commit || github.sha }}`. Pin every `uses` (including any remaining publisher) to the same merged commit SHA; `release-tag.yml` enforces it. When one component is a published Python package that another component installs from PyPI, use the [published-package variant](examples/release-please-python.yml) instead.
 4. Install the preparation App on the repository and set `RELEASE_PR_APP_ID` and `RELEASE_PR_APP_PRIVATE_KEY`.
 5. Use squash merges with the PR title as the commit title, and conventional PR titles (`feat:`, `fix:`, `feat!:`): release-please ignores a non-conventional squash title. Merge the release PR with its title unchanged.
 

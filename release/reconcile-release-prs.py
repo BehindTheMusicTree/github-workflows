@@ -50,7 +50,13 @@ def release_commit(pull):
     return fields[1], sha
 
 
-def reconcile(api, policy_paths):
+def recovery_hint(commit, caller_workflow):
+    # caller_workflow is github.workflow_ref: owner/repo/.github/workflows/<file>@<ref>
+    workflow = caller_workflow.split('@', 1)[0].rsplit('/', 1)[-1] if caller_workflow else '<release caller>'
+    return f'gh workflow run {workflow} --ref main -f release-commit={commit}'
+
+
+def reconcile(api, policy_paths, caller_workflow=None):
     if not policy_paths:
         raise ValueError('At least one release policy is required')
     done = []
@@ -69,7 +75,8 @@ def reconcile(api, policy_paths):
             raise ValueError(f'PR #{number} carries no release intent for the given policies')
         for tag, github_release in outputs:
             if TAGGING['existing_commit'](api, tag) != commit:
-                raise ValueError(f'Tag {tag} of PR #{number} is missing or targets another commit')
+                raise ValueError(f'Tag {tag} of PR #{number} is missing or targets another commit; if no run of its '
+                                 f'main push exists, recover with: {recovery_hint(commit, caller_workflow)}')
             if github_release:
                 try:
                     release = api.request('GET', '/releases/tags/' + quote(tag, safe=''))
@@ -91,7 +98,7 @@ def reconcile(api, policy_paths):
 
 def main():
     api = GitHub(os.environ['GITHUB_REPOSITORY'], os.environ['RELEASE_PR_APP_TOKEN'], os.environ['GITHUB_API_URL'])
-    done = reconcile(api, sys.argv[1:])
+    done = reconcile(api, sys.argv[1:], os.environ.get('CALLER_WORKFLOW'))
     logging.info('Reconciled release PRs: %s', ', '.join(f'#{n}' for n in done) or 'none')
 
 

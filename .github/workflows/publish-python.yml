@@ -65,17 +65,21 @@ jobs:
           [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Workflow commit SHA unavailable' >&2; exit 1; }
           test "$WORKFLOW_REPOSITORY" = BehindTheMusicTree/github-workflows
           echo "sha=$WORKFLOW_SHA" >> "$GITHUB_OUTPUT"
-      - name: Require a main push, a release tag and a known registry
+      - name: Require a main push or release-commit dispatch, a release tag and a known registry
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           DELETED: ${{ github.event.deleted }}
+          RELEASE_COMMIT: ${{ github.event.inputs.release-commit }}
           RELEASE_TAG: ${{ inputs.release-tag }}
           REGISTRY: ${{ inputs.registry }}
         run: |
-          test "$EVENT" = push
           test "$REF" = refs/heads/main
-          test "$DELETED" = false
+          case "$EVENT" in
+            push) test "$DELETED" = false; test -z "$RELEASE_COMMIT" ;;
+            workflow_dispatch) test -n "$RELEASE_COMMIT" || { echo 'release-commit input missing' >&2; exit 1; } ;;
+            *) echo "Unsupported event: $EVENT" >&2; exit 1 ;;
+          esac
           test -n "$RELEASE_TAG" || { echo 'release-tag is empty: no release tag was created in this run' >&2; exit 1; }
           case "$REGISTRY" in
             pypi|testpypi) ;;
@@ -97,13 +101,18 @@ jobs:
           auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0 2>/dev/null || printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64)"
           echo "::add-mask::$auth"
           # A tag just created through the API can take a moment to be served by git.
+          fetched=false
           for attempt in 1 2 3 4 5 6; do
-            git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags origin "+refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG" && exit 0
+            if git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags origin "+refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"; then
+              fetched=true
+              break
+            fi
             echo "Tag $RELEASE_TAG not yet fetchable (attempt $attempt/6)" >&2
             sleep 5
           done
-          echo "Tag $RELEASE_TAG could not be fetched" >&2
-          exit 1
+          [ "$fetched" = true ] || { echo "Tag $RELEASE_TAG could not be fetched" >&2; exit 1; }
+          # A dispatched recovery runs on main's HEAD; build the tagged commit.
+          git checkout --quiet --detach "refs/tags/$RELEASE_TAG^{commit}"
       - uses: actions/checkout@v5
         with:
           repository: BehindTheMusicTree/github-workflows

@@ -131,6 +131,29 @@ both "event form through an event exemption" 0 "ok   r"
 exemptions r '{"concurrency":{"exemptions":[{"workflow":"release.yml","form":"queue","reason":"deploys"}]}}'
 both "sha group on a queue exemption is rejected" 1 "expected queue form"
 
+recovery_workflow() { # <on> <group expression>
+  reset
+  workflow r release.yml <<EOF
+on: $1
+concurrency:
+  group: release-\${{ $2 }}
+  cancel-in-progress: false
+jobs: {tag: {uses: o/w/.github/workflows/release-tag.yml@abc}}
+EOF
+}
+RECOVERY_ON='{push: {}, workflow_dispatch: {inputs: {release-commit: {type: string, required: true}}}}'
+recovery_workflow "$RECOVERY_ON" 'inputs.release-commit || github.sha'
+both "recovery group with the release-commit input" 0 "ok   r"
+recovery_workflow "$RECOVERY_ON" 'github.sha'
+both "sha group is still accepted with the release-commit input" 0 "ok   r"
+recovery_workflow "$RECOVERY_ON" 'github.ref'
+# shellcheck disable=SC2016 # literal GitHub expression
+both "wrong group recommends the recovery form" 1 'expected event form: group "release-${{ inputs.release-commit || github.sha }}"'
+recovery_workflow '{push: {}, workflow_dispatch: {}}' 'inputs.release-commit || github.sha'
+both "recovery group without the release-commit input is rejected" 1 "expected event form"
+recovery_workflow '[push, workflow_dispatch]' 'inputs.release-commit || github.sha'
+both "recovery group with list triggers is rejected" 1 "expected event form"
+
 reset
 workflow r release.yml <<'EOF'
 on: {push: {}}

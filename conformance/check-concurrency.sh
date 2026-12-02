@@ -9,6 +9,11 @@
 #                 cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 #   Event form:   group: <stem>-${{ github.sha }}
 #                 cancel-in-progress: false
+#   Recovery form:  group: <stem>-${{ inputs.release-commit || github.sha }}
+#                 cancel-in-progress: false
+#                 Event form of a workflow that declares the `release-commit` workflow_dispatch input
+#                 (recovery of a release push that produced no run). Keyed on the replayed commit, so a
+#                 dispatch cannot replace the pending push run of main's head.
 #   Queue form:   group: <stem>-${{ github.ref }}
 #                 cancel-in-progress: false
 # With a ref group, GitHub keeps one pending run and replaces it with the next one. release-tag only
@@ -127,6 +132,8 @@ def triggers: (.on // .["true"] // {})
   | if type == "string" then [.] elif type == "array" then . elif type == "object" then keys else [] end;
 def ci_triggered: triggers | any(. == "push" or . == "pull_request");
 def stem: sub("\\.ya?ml$"; "");
+def recovers:
+  (.on // .["true"] // {}) | objects | .workflow_dispatch | objects | .inputs | objects | has("release-commit");
 def release_caller:
   any((.jobs // {})[]; (.uses // "" | sub("@.*$"; "")) as $u | ($rules.release_workflows | index($u)) != null);
 ($wfs[] as $w
@@ -134,7 +141,10 @@ def release_caller:
  | if ($w.doc | ci_triggered) then
      ([$ex[] | select(.workflow == $w.file)][0]) as $x
      | (if ($w.doc | release_caller) or ($x != null and $x.form == "event")
-      then {kind: "event", groups: ["\($s)-${{ github.sha }}"], cancel: false}
+      then {kind: "event",
+            groups: ((if any($w.doc | recovers; .) then ["\($s)-${{ inputs.release-commit || github.sha }}"] else [] end)
+                     + ["\($s)-${{ github.sha }}"]),
+            cancel: false}
       elif $x != null
       then {kind: "queue", groups: ["\($s)-${{ github.ref }}"], cancel: false}
       else {kind: "CI",

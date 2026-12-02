@@ -117,6 +117,17 @@ class ReconcileTests(unittest.TestCase):
                     self.run_reconcile(api)
                 self.assertEqual(api.writes, [])
 
+    def test_missing_tag_prints_the_recovery_dispatch(self):
+        cases = (('owner/repo/.github/workflows/release.yml@refs/heads/main', 'release.yml'),
+                 (None, '<release caller>'))
+        for caller_workflow, name in cases:
+            with self.subTest(caller_workflow=caller_workflow):
+                patches, _ = validation(BOTH)
+                with patch.dict(module.VALIDATION, patches), self.assertRaises(ValueError) as raised:
+                    module.reconcile(FakeAPI(tags={}), POLICIES, caller_workflow)
+                self.assertTrue(str(raised.exception).endswith(
+                    f'recover with: gh workflow run {name} --ref main -f release-commit={COMMIT}'))
+
     def test_tag_alone_keeps_package_release_pending_until_publication(self):
         api = FakeAPI(releases={})
         with self.assertRaisesRegex(ValueError, 'GitHub Release v1.0.0.*missing'):
