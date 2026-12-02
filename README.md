@@ -146,8 +146,9 @@ conditions explicitly:
   makes a single attempt: the pinned version is already public and a failure is real. If the
   graph release push produced no run, a later push fails here: [dispatch the
   recovery](#recovering-a-release-push-that-produced-no-run) for the graph release commit,
-  then **Re-run failed jobs** on the later push's run, which tags the root and reconciles its
-  release PR (until then, the dispatched run's `release-please` job can fail on that PR).
+  and once the dispatched run's `verify-public-dependency` has succeeded, **Re-run failed jobs**
+  on the later push's run, which tags the root and reconciles its release PR (until then, the
+  dispatched run's `release-please` job can fail on that PR).
 
 Use only the per-commit group `<stem>-${{ inputs.release-commit || github.sha }}` with `cancel-in-progress: false`, as the
 example does: a ref-level group replaces a pending run and drops its release bump. A registry visibility delay no longer needs a rerun (see the waits above);
