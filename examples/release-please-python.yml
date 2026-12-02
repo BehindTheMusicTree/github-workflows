@@ -9,11 +9,18 @@ name: Release
 on:
   push:
     branches: [main]
+  # Recovery when GitHub created no run for a release push: replays that push's validation on the given commit.
+  workflow_dispatch:
+    inputs:
+      release-commit:
+        description: Full SHA of the release commit on main whose push produced no run
+        type: string
+        required: true
 permissions:
   contents: read
 # One run per pushed commit, never cancelled or replaced: release-tag validates only before..after, so a replaced run would leave its bump untagged.
 concurrency:
-  group: release-${{ github.sha }}
+  group: release-${{ inputs.release-commit || github.sha }}
   cancel-in-progress: false
 # Keep this per-commit group: a ref-level group would replace a pending run and drop its release bump.
 # Recover from a failed job with "Re-run failed jobs"; prepare only uploads the files still missing, and verify
@@ -90,6 +97,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.release-commit || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -110,6 +118,9 @@ jobs:
             python3 -m pip install --no-cache-dir . "example-graph==$GRAPH_VERSION" && exit 0
             if [ "$SECONDS" -ge "$deadline" ]; then
               echo "example-graph $GRAPH_VERSION is not installable (${SECONDS}s elapsed)" >&2
+              if [ -z "$GRAPH_TAG" ]; then
+                echo "If the push that released it produced no run, dispatch this workflow with release-commit=<that commit's SHA>; once its verify-public-dependency succeeds, re-run this run's failed jobs" >&2
+              fi
               exit 1
             fi
             echo "example-graph $GRAPH_VERSION not yet installable (attempt $attempt, ${SECONDS}s elapsed)" >&2

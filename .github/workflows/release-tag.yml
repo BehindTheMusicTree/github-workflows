@@ -42,15 +42,19 @@ jobs:
         run: |
           [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Workflow commit SHA unavailable' >&2; exit 1; }
           test "$WORKFLOW_REPOSITORY" = BehindTheMusicTree/github-workflows || { echo 'Unexpected workflow repository' >&2; exit 1; }
-      - name: Require a main push
+      - name: Require a main push or a main release-commit dispatch
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           DELETED: ${{ github.event.deleted }}
+          RELEASE_COMMIT: ${{ github.event.inputs.release-commit }}
         run: |
-          test "$EVENT" = push
           test "$REF" = refs/heads/main
-          test "$DELETED" = false
+          case "$EVENT" in
+            push) test "$DELETED" = false; test -z "$RELEASE_COMMIT" ;;
+            workflow_dispatch) test -n "$RELEASE_COMMIT" || { echo 'release-commit input missing' >&2; exit 1; } ;;
+            *) echo "Unsupported event: $EVENT" >&2; exit 1 ;;
+          esac
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
@@ -72,10 +76,19 @@ jobs:
         id: intent
         working-directory: caller
         env:
-          BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+          RELEASE_COMMIT: ${{ github.event.inputs.release-commit }}
           POLICY: ${{ inputs.release-policy-path }}
         run: |
+          # Assign before reading: a process substitution would hide the script's exit status.
+          if [ "$EVENT" = workflow_dispatch ]; then
+            range=$(python3 ../foundation/release/release-range.py dispatch "$RELEASE_COMMIT")
+          else
+            range=$(python3 ../foundation/release/release-range.py push "$PUSH_BEFORE" "$PUSH_AFTER")
+          fi
+          read -r BEFORE AFTER <<< "$range"
           python3 ../foundation/release/validate-release.py "$BEFORE" "$AFTER" "$POLICY" > "$RUNNER_TEMP/release-intent.json"
           jq -r '"release=\(.release)", "tag=\(.tag // "")", "commit=\(.commit // "")", "github_release=\(.github_release // false)"' "$RUNNER_TEMP/release-intent.json" >> "$GITHUB_OUTPUT"
 
@@ -84,7 +97,7 @@ jobs:
     if: needs.validate.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Each event is independent: callers use a per-commit group (`<stem>-${{ github.sha }}`, no cancel); a ref-level group replaces a pending run and drops its bump.
+    # Each event is independent: callers use a per-commit group (`<stem>-${{ inputs.release-commit || github.sha }}`, no cancel); a ref-level group replaces a pending run and drops its bump.
     steps:
       - name: Require the caller-pinned workflow commit
         env:

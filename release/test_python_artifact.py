@@ -383,6 +383,17 @@ class RepositorySourceTests(unittest.TestCase):
     def source(self, name='alpha-pkg', tag='alpha-v2.3.4', directory='packages/alpha', policy='.github/alpha.json'):
         return module.source_version(name, tag, package_directory_path=directory, release_policy_path=policy)
 
+    def test_tag_of_another_commit_than_the_checkout_fails(self):
+        self.write('sample.py', 'VALUE = 2\n')
+        self.commit()
+        with self.assertRaisesRegex(ValueError, 'tag commit'):
+            module.source_version('root-pkg', 'v1.0.0')
+
+    def test_publisher_checks_out_the_release_commit_not_the_tag(self):
+        workflow = (Path(__file__).parent.parent / '.github/workflows/publish-python.yml').read_text()
+        self.assertIn('ref: ${{ github.event.inputs.release-commit || github.sha }}', workflow)
+        self.assertNotIn('git checkout', workflow)
+
     def test_root_defaults_are_compatible(self):
         self.assertEqual(module.source_version('root-pkg', 'v1.0.0'), '1.0.0')
 

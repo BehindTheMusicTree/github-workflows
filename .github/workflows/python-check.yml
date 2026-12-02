@@ -6,6 +6,10 @@ name: Python check
 on:
   workflow_call:
     inputs:
+      ref:
+        description: Commit to check, empty for the triggering commit; a release gate passes inputs.release-commit || github.sha
+        default: ''
+        type: string
       target:
         description: check.sh target, lint or test; any other value fails before the job starts work
         required: true
@@ -64,6 +68,7 @@ jobs:
           fi
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Write environment
         if: ${{ inputs.env != '' }}
