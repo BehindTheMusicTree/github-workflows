@@ -87,7 +87,8 @@ jobs:
           esac
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.sha }}
+          # The release commit, not the tag: python-artifact.py then rejects a tag pointing anywhere else.
+          ref: ${{ github.event.inputs.release-commit || github.sha }}
           fetch-depth: 0
           persist-credentials: false
           path: caller
@@ -111,8 +112,6 @@ jobs:
             sleep 5
           done
           [ "$fetched" = true ] || { echo "Tag $RELEASE_TAG could not be fetched" >&2; exit 1; }
-          # A dispatched recovery runs on main's HEAD; build the tagged commit.
-          git checkout --quiet --detach "refs/tags/$RELEASE_TAG^{commit}"
       - uses: actions/checkout@v5
         with:
           repository: BehindTheMusicTree/github-workflows

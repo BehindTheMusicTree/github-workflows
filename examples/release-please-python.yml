@@ -118,6 +118,9 @@ jobs:
             python3 -m pip install --no-cache-dir . "example-graph==$GRAPH_VERSION" && exit 0
             if [ "$SECONDS" -ge "$deadline" ]; then
               echo "example-graph $GRAPH_VERSION is not installable (${SECONDS}s elapsed)" >&2
+              if [ -z "$GRAPH_TAG" ]; then
+                echo "If the push that released it produced no run, dispatch this workflow with release-commit=<that commit's SHA>" >&2
+              fi
               exit 1
             fi
             echo "example-graph $GRAPH_VERSION not yet installable (attempt $attempt, ${SECONDS}s elapsed)" >&2

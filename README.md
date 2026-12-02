@@ -51,8 +51,8 @@ default), checks their metadata, and uploads them with a SHA-256 manifest. It ru
 the release run of a **push to `main`** (or of the dispatch that
 [recovers one](#recovering-a-release-push-that-produced-no-run)), after a `release-tag.yml`
 job of the same run has created the package's tag: pass that job's `tag` output as
-`release-tag`. The workflow checks out and builds the tagged commit, which on a push is the
-run's own commit. That commit must descend from `origin/main`, the
+`release-tag`. The workflow checks out the release commit (the dispatched `release-commit`,
+otherwise the run's own commit), and fails unless the tag points at it. That commit must descend from `origin/main`, the
 selected release policy (default `.github/release-policy.json`) must be valid with matching
 canonical version/mirrors and populated release notes. Put the exact `package-name` in the
 policy's `outputs.packages` array. Only stable `X.Y.Z` versions are supported.
@@ -143,7 +143,9 @@ conditions explicitly:
   succeeds by installing an older graph that the root range allows while the Simple index
   page is stale, and the root tag would be created on an unpublished dependency. A root-only
   release publishes nothing in the run (`needs.tag-graph.outputs.tag == ''`), so the step
-  makes a single attempt: the pinned version is already public and a failure is real.
+  makes a single attempt: the pinned version is already public and a failure is real. If the
+  graph release push produced no run, a later push fails here: [dispatch the
+  recovery](#recovering-a-release-push-that-produced-no-run) for the graph release commit.
 
 Use only the per-commit group `<stem>-${{ inputs.release-commit || github.sha }}` with `cancel-in-progress: false`, as the
 example does: a ref-level group replaces a pending run and drops its release bump. A registry visibility delay no longer needs a rerun (see the waits above);
@@ -666,7 +668,7 @@ A repository releasing several independent components (for example `v*` and `gra
 
 Use the [caller example](examples/release-tag.yml), replacing its placeholder with a full **merged and reviewed commit SHA**. Every `uses:` of `release-tag.yml`, `release-github.yml`, `release-please.yml` or `publish-python.yml` from this repository in the adopter's `.github/workflows/` must carry that same SHA: the validation job fails, before any tag exists, when one differs. Align pins in a single PR; a bump of the pin is a release-workflow change like any other. Configure `RELEASE_APP_ID` and the explicitly named `RELEASE_APP_PRIVATE_KEY` secret. Install the App on the adopting repository with Contents write permission; select only adopting repositories for organization secrets. Do not pass registry credentials or `secrets: inherit`.
 
-Before enabling a caller, configure separate tag rulesets: creation permits the release App; update/deletion protection has no App bypass. The App must have no bypass of `main` protection. PR checks must cover the version and publisher changes before merge. If a repository also requires checks after merge, add those jobs in the caller's push workflow and make the reusable-workflow job depend on their successful completion with `needs`. Those checks must operate on `inputs.release-commit || github.sha` (they must check out that ref, so that a [recovery dispatch](#recovering-a-release-push-that-produced-no-run) checks the release commit), including reruns after a later push; a check of the latest branch tip is insufficient.
+Before enabling a caller, configure separate tag rulesets: creation permits the release App; update/deletion protection has no App bypass. The App must have no bypass of `main` protection. PR checks must cover the version and publisher changes before merge. If a repository also requires checks after merge, add those jobs in the caller's push workflow and make the reusable-workflow job depend on their successful completion with `needs`. Those checks must operate on `inputs.release-commit || github.sha` (they must check out that ref, so that a [recovery dispatch](#recovering-a-release-push-that-produced-no-run) checks the release commit; `python-check.yml` takes it as its `ref` input), including reruns after a later push; a check of the latest branch tip is insufficient.
 
 Activation and changes to the contract must land in a separate push from a version bump. Activation validates the current version, mirrors and changelog but never tags it, including an existing version with no tag. A subsequent push with no bump also produces no tag. For an established contract, a bump must increase the version and leave the policy unchanged; all mirrors and its changelog section must match. The version comparison uses the push's before/after commits, never the current branch tip. Force pushes and newly created branch events fail closed.
 
@@ -693,6 +695,10 @@ gh workflow run <caller>.yml --ref main -f release-commit=<sha>
 ```
 
 The run replays the lost push: it validates the range `parent..commit` with the same release policies, using the workflow pins of `main`'s head, then tags and publishes that commit. It is idempotent: an existing tag or GitHub Release on the same commit counts as success, and a commit without a version bump releases nothing. The commit must have exactly one parent and be on the first-parent history of `main`, as every squash merge is. The caller needs the `workflow_dispatch` trigger and the concurrency group shown in the [examples](examples/release-please.yml).
+
+GitHub can refuse the tag or the GitHub Release (HTTP 403, `Resource not accessible by integration`) when the release commit's `.github/workflows/` matches no branch tip, because neither the release App nor `GITHUB_TOKEN` holds the `workflows` permission ([reported behaviour](https://github.com/mihazs/lazysh/pull/1196), not in GitHub's documentation). This happens when a workflow changed on `main` after the release commit. Push a temporary branch at that commit with your own credentials (`git push origin <sha>:refs/heads/recover-release`), dispatch again, then delete the branch.
+
+PyPI publish attestations of a recovered package name the dispatched run's commit (`main`'s head) as their source digest, not the tagged commit: the digest comes from the run's OIDC `sha` claim ([Fulcio](https://github.com/sigstore/fulcio/blob/main/docs/oid-info.md)). The files themselves are built from the tagged commit.
 
 **Deprecated:** `release-github.yml`, and the pattern of a tag-push workflow that calls it, remain only for callers not yet migrated (currently `the-music-tree-pipelines`, `hear-the-music-tree-api` and `python-project-standards`); its pin must equal the tagging pin. New adopters use the [release-please callers](examples/release-please.yml). Removal is planned for a future major version, once those callers have migrated.
 
