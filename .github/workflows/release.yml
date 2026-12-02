@@ -3,19 +3,26 @@ name: Release
 on:
   push:
     branches: [main]
+  # Recovery when GitHub created no run for a release push: replays that push's validation on the given commit.
+  workflow_dispatch:
+    inputs:
+      release-commit:
+        description: Full SHA of the release commit on main whose push produced no run
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.sha }}
+  group: release-${{ inputs.release-commit || github.sha }}
   cancel-in-progress: false
 
 jobs:
   release-tag:
     permissions:
       contents: write
-    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-tag.yml@d2fa2ae24bb974bbb8c97a83a02b2325d4977d33
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-tag.yml@19ffb004a0aba2e96e106c8c956e11b8c5cc0df3
     with:
       app-id: ${{ vars.RELEASE_APP_ID }}
     secrets:
@@ -23,7 +30,7 @@ jobs:
 
   release-please:
     needs: release-tag
-    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-please.yml@d2fa2ae24bb974bbb8c97a83a02b2325d4977d33
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-please.yml@19ffb004a0aba2e96e106c8c956e11b8c5cc0df3
     with:
       app-id: ${{ vars.RELEASE_PR_APP_ID }}
       release-policies: .github/release-policy.json
