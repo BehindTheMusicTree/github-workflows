@@ -56,6 +56,7 @@ jobs:
           python3 -I - <<'PY'
           import json
           import os
+          import posixpath
           import subprocess
           from fnmatch import fnmatchcase
 
@@ -84,7 +85,7 @@ jobs:
 
 
           def changed_paths(base, head):
-              raw = git("diff", "--no-renames", "-z", "--name-status", f"{base}...{head}")
+              raw = git("diff", "--no-renames", "--ignore-submodules=none", "-z", "--name-status", f"{base}...{head}")
               tokens = raw.decode("utf-8").split("\0")
               if tokens[-1] == "":
                   tokens.pop()
@@ -116,7 +117,8 @@ jobs:
                   print("Not a pull request: running everything")
                   return True
               base, head = os.environ["BASE_SHA"], os.environ["HEAD_SHA"]
-              rules_file = os.environ["RULES_FILE"]
+              # Normalized so that the rules file matches its own path in the diff.
+              rules_file = posixpath.normpath(os.environ["RULES_FILE"])
               prefix = os.environ["REPOSITORY"] + "/"
               caller = os.environ["CALLER_WORKFLOW_REF"].split("@", 1)[0]
               if not base or not head or not caller.startswith(prefix):

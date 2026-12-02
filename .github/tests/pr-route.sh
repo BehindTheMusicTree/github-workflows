@@ -63,38 +63,54 @@ def git(repo, *args, stdin=None):
     return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, input=stdin, env=env).stdout
 
 
-def commit(repo, files, parent=None):
+def commit(repo, files, parent=None, gitlinks=None):
     """Commit exactly `files` (path -> content) through the index, so any byte sequence can be a path."""
     git(repo, "read-tree", "--empty")
     for path, content in files.items():
         blob = git(repo, "hash-object", "-w", "--stdin", stdin=content.encode()).strip().decode()
         git(repo, "update-index", "--add", "--cacheinfo", "100644", blob, path)
+    for path, sha in (gitlinks or {}).items():
+        git(repo, "update-index", "--add", "--cacheinfo", "160000", sha, path)
     tree = git(repo, "write-tree").strip().decode()
     parents = ["-p", parent] if parent else []
     return git(repo, "commit-tree", tree, "-m", "c", *parents).strip().decode()
 
 
-def check(name, expected, ruleset, changes, head_rules=None, rules_path=RULES, **overrides):
-    """changes: (status, path) pairs, status among A, M, D."""
+def check(name, expected, ruleset, changes, head_rules=None, rules_path=RULES, base_only=None, submodule=False,
+          **overrides):
+    """changes: (status, path[, content]) tuples, status among A, M, D. base_only: files the base branch gained after
+    the PR forked."""
     global counter
     counter += 1
     repo = os.path.join(work, f"repo{counter}")
     subprocess.run(["git", "init", "-q", repo], check=True, env=env)
-    base = {"keep": "k"}
+    fork = {"keep": "k"}
     if ruleset is not None:
-        base[rules_path] = ruleset
-    base.update({path: "old" for status, path in changes if status != "A"})
-    head = dict(base)
-    for status, path in changes:
+        fork[rules_path] = ruleset
+    for status, path, *content in changes:
+        # The base ruleset stays valid, otherwise a rules file change would fail closed and prove nothing.
+        if status != "A" and path != rules_path:
+            fork[path] = content[0] if content else "old"
+    head = dict(fork)
+    for status, path, *content in changes:
         if status == "D":
             del head[path]
         else:
-            # Distinct content per path keeps the fixture independent of rename detection.
-            head[path] = f"new {path!r}"
+            # Distinct default content per path keeps the fixture independent of rename detection.
+            head[path] = content[0] if content else f"new {path!r}"
     if head_rules is not None:
         head[rules_path] = head_rules
-    base_sha = commit(repo, base)
-    head_sha = commit(repo, head, base_sha)
+    links = [None, None]
+    if submodule:
+        modules = '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n'
+        fork[".gitmodules"] = head[".gitmodules"] = modules
+        with open(os.path.join(repo, ".gitmodules"), "w") as handle:
+            handle.write(modules)
+        links = [{"sub": "1" * 40}, {"sub": "2" * 40}]
+    base_sha = commit(repo, fork, gitlinks=links[0])
+    head_sha = commit(repo, head, base_sha, gitlinks=links[1])
+    if base_only is not None:
+        base_sha = commit(repo, {**fork, **base_only}, base_sha, gitlinks=links[0])
     output = os.path.join(repo, "output")
     run_env = {**env, "EVENT_NAME": "pull_request", "BASE_SHA": base_sha, "HEAD_SHA": head_sha, "RULES_FILE": rules_path,
                "REPOSITORY": "org/repo", "CALLER_WORKFLOW_REF": f"org/repo/{CALLER}@refs/pull/1/merge",
@@ -143,6 +159,8 @@ for changes in (m("README.md", "pipelines/gold/src/gold/__main__.py"), m(".githu
                 m("scripts/ci_route.py"), [], [("D", "pipelines/common/src/common/x.py"), ("A", "docs/x.md")],
                 [("D", "pipelines/gold/README.md")], [("D", "docs/a.md"), ("A", "moved.py"), ("D", "keep.py")]):
     check(f"pipelines full {changes}", "true", PIPELINES, changes)
+# Intended difference with ci_route.py: only losing a package readme breaks the build.
+check("pipelines modified package readme", "false", PIPELINES, m("pipelines/gold/README.md"))
 check("non-UTF-8 path", "true", PIPELINES, m(b"\xff.md".decode("utf-8", "surrogateescape")))
 
 # fail closed
@@ -170,6 +188,18 @@ check("prefix covers other .github files", "false", rules(prefixes=[".github/"])
 PERF = ".github/pr-route-perf.json"
 check("alternate rules file", "false", rules(suffixes=[".md"]), DOC, rules_path=PERF)
 check("alternate rules file is never skippable", "true", rules(suffixes=[".json"]), m(PERF), rules_path=PERF)
+check("non-canonical rules path stays protected", "true", rules(suffixes=[".json"]), m(RULES), RULES_FILE=f"./{RULES}")
+
+# diff and base commit
+check("identical doc rename", "false", rules(suffixes=[".md"]), [("D", "a.md", "same"), ("A", "b.md", "same")])
+check("identical rename from source to doc", "true", rules(suffixes=[".md"]),
+      [("D", "a.py", "same"), ("A", "a.md", "same")])
+check("base branch advances are not part of the PR", "false", rules(suffixes=[".md"]), DOC,
+      base_only={"src/x.py": "base"})
+check("rules come from the base commit, not the head", "true", rules(suffixes=[".md"]), m("src/x.py"),
+      base_only={RULES: rules()})
+check("rules tightened on base apply", "true", rules(suffixes=[".md"]), DOC, base_only={RULES: rules()})
+check("ignored submodule change is seen", "true", rules([".gitmodules"], suffixes=[".md"]), DOC, submodule=True)
 
 if failures:
     print("\n".join(failures), file=sys.stderr)
