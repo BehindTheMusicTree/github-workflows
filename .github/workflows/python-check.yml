@@ -27,7 +27,7 @@ on:
         default: ''
         type: string
       uv-sync-args:
-        description: Extra arguments passed to uv sync (extras, groups)
+        description: Extra arguments passed to uv sync (extras, groups), split on whitespace; no quoting or globbing
         default: ''
         type: string
       coverage-artifact:
@@ -71,6 +71,7 @@ jobs:
           ENV_LINES: ${{ inputs.env }}
         run: |
           while IFS= read -r line; do
+            line=${line%$'\r'}
             [[ -z "$line" ]] && continue
             if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
               echo "::error::env lines must be KEY=VALUE"; exit 1
@@ -91,8 +92,8 @@ jobs:
           TARGET: ${{ inputs.target }}
           UV_SYNC_ARGS: ${{ inputs.uv-sync-args }}
         run: |
-          # shellcheck disable=SC2086
-          uv sync --locked $UV_SYNC_ARGS
+          read -r -a sync_args <<< "$UV_SYNC_ARGS"
+          uv sync --locked "${sync_args[@]}"
           bash scripts/check.sh "$TARGET"
       - name: Upload coverage
         if: ${{ inputs.coverage-artifact != '' && inputs.target == 'test' }}
