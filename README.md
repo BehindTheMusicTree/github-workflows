@@ -145,7 +145,9 @@ conditions explicitly:
   release publishes nothing in the run (`needs.tag-graph.outputs.tag == ''`), so the step
   makes a single attempt: the pinned version is already public and a failure is real. If the
   graph release push produced no run, a later push fails here: [dispatch the
-  recovery](#recovering-a-release-push-that-produced-no-run) for the graph release commit.
+  recovery](#recovering-a-release-push-that-produced-no-run) for the graph release commit,
+  then **Re-run failed jobs** on the later push's run, which tags the root and reconciles its
+  release PR (until then, the dispatched run's `release-please` job can fail on that PR).
 
 Use only the per-commit group `<stem>-${{ inputs.release-commit || github.sha }}` with `cancel-in-progress: false`, as the
 example does: a ref-level group replaces a pending run and drops its release bump. A registry visibility delay no longer needs a rerun (see the waits above);
@@ -696,7 +698,7 @@ gh workflow run <caller>.yml --ref main -f release-commit=<sha>
 
 The run replays the lost push: it validates the range `parent..commit` with the same release policies, using the workflow pins of `main`'s head, then tags and publishes that commit. It is idempotent: an existing tag or GitHub Release on the same commit counts as success, and a commit without a version bump releases nothing. The commit must have exactly one parent and be on the first-parent history of `main`, as every squash merge is. The caller needs the `workflow_dispatch` trigger and the concurrency group shown in the [examples](examples/release-please.yml).
 
-GitHub can refuse the tag or the GitHub Release (HTTP 403, `Resource not accessible by integration`) when the release commit's `.github/workflows/` matches no branch tip, because neither the release App nor `GITHUB_TOKEN` holds the `workflows` permission ([reported behaviour](https://github.com/mihazs/lazysh/pull/1196), not in GitHub's documentation). This happens when a workflow changed on `main` after the release commit. Push a temporary branch at that commit with your own credentials (`git push origin <sha>:refs/heads/recover-release`), dispatch again, then delete the branch.
+GitHub can refuse the tag or the GitHub Release (HTTP 403, `Resource not accessible by integration`) when the release commit's `.github/workflows/` matches no branch tip, because `GITHUB_TOKEN` never holds the `workflows` permission and the release App is not granted it ([reported behaviour](https://github.com/mihazs/lazysh/pull/1196) for `GITHUB_TOKEN`, expected for the App too; not in GitHub's documentation). This happens when a workflow changed on `main` after the release commit. Push a temporary branch at that commit with your own credentials (`git push origin <sha>:refs/heads/recover-release`), dispatch again, then delete the branch.
 
 PyPI publish attestations of a recovered package name the dispatched run's commit (`main`'s head) as their source digest, not the tagged commit: the digest comes from the run's OIDC `sha` claim ([Fulcio](https://github.com/sigstore/fulcio/blob/main/docs/oid-info.md)). The files themselves are built from the tagged commit.
 
