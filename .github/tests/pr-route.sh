@@ -196,8 +196,8 @@ check("identical rename from source to doc", "true", rules(suffixes=[".md"]),
       [("D", "a.py", "same"), ("A", "a.md", "same")])
 check("base branch advances are not part of the PR", "false", rules(suffixes=[".md"]), DOC,
       base_only={"src/x.py": "base"})
-check("rules come from the base commit, not the head", "true", rules(suffixes=[".md"]), m("src/x.py"),
-      base_only={RULES: rules()})
+check("rules come from the base commit, not the head", "false", rules(suffixes=[".md"]), m("src/x.py"),
+      base_only={RULES: rules(suffixes=[".py"])})
 check("rules tightened on base apply", "true", rules(suffixes=[".md"]), DOC, base_only={RULES: rules()})
 check("ignored submodule change is seen", "true", rules([".gitmodules"], suffixes=[".md"]), DOC, submodule=True)
 
