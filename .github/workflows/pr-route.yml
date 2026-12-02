@@ -1,0 +1,151 @@
+# PR test routing (BehindTheMusicTree/github-config#85): `applicable=false` skips the test jobs of the caller only when
+# every changed path is explicitly known to have no effect on them. Anything else runs everything.
+# Rules live in the caller repository and are read from the PR base commit, so a PR cannot loosen its own rule.
+# `applicable` is the scope output of the `Tests success` gate recognized by github-config check-required-gates.sh.
+# Concurrency is owned by the calling workflow, as for the other reusable workflows of this repository.
+name: PR route
+
+on:
+  workflow_call:
+    inputs:
+      rules-file:
+        description: >-
+          JSON rules in the caller repository, with the string arrays skip_files, skip_prefixes, skip_suffixes
+          (paths without effect on the routed jobs) and build_inputs (paths whose deletion runs everything;
+          `*` matches within one path segment)
+        default: .github/pr-route.json
+        type: string
+      runs-on:
+        description: Runner label
+        default: ubuntu-latest
+        type: string
+      timeout-minutes:
+        description: Job timeout in minutes
+        default: 5
+        type: number
+    outputs:
+      applicable:
+        description: "false when every changed path of the pull request is skippable, true otherwise"
+        value: ${{ jobs.route.outputs.applicable }}
+
+permissions:
+  contents: read
+
+jobs:
+  route:
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    outputs:
+      applicable: ${{ steps.route.outputs.applicable }}
+    steps:
+      - uses: actions/checkout@v5
+        if: ${{ github.event_name == 'pull_request' }}
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changed paths
+        id: route
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RULES_FILE: ${{ inputs.rules-file }}
+          REPOSITORY: ${{ github.repository }}
+          CALLER_WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+          import posixpath
+          import subprocess
+          from fnmatch import fnmatchcase
+
+          KEYS = ("skip_files", "skip_prefixes", "skip_suffixes", "build_inputs")
+
+
+          def annotation(level, message):
+              escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::{level}::{escaped}")
+
+
+          def git(*args):
+              return subprocess.run(["git", *args], check=True, capture_output=True).stdout
+
+
+          def load_rules(base, rules_file):
+              rules = json.loads(git("show", f"{base}:{rules_file}"))
+              if not isinstance(rules, dict) or set(rules) != set(KEYS):
+                  raise ValueError(f"{rules_file} must be an object with exactly the keys {', '.join(KEYS)}")
+              for key in KEYS:
+                  values = rules[key]
+                  # An empty prefix or suffix would match every path.
+                  if not isinstance(values, list) or not all(isinstance(v, str) and v for v in values):
+                      raise ValueError(f"{rules_file}: {key} must be a list of non-empty strings")
+              return rules
+
+
+          def changed_paths(base, head):
+              raw = git("diff", "--no-renames", "--ignore-submodules=none", "-z", "--name-status", f"{base}...{head}")
+              tokens = raw.decode("utf-8").split("\0")
+              if tokens[-1] == "":
+                  tokens.pop()
+              if len(tokens) % 2:
+                  raise ValueError("malformed diff")
+              return list(zip(tokens[::2], tokens[1::2]))
+
+
+          def matches(path, pattern):
+              parts, wanted = path.split("/"), pattern.split("/")
+              return len(parts) == len(wanted) and all(map(fnmatchcase, parts, wanted))
+
+
+          def is_skippable(rules, protected, status, path):
+              if path in protected:
+                  return False
+              if status.startswith("D") and any(matches(path, p) for p in rules["build_inputs"]):
+                  return False
+              if path in rules["skip_files"]:
+                  return True
+              # A workflow file is skippable only when listed by name: a broad prefix or suffix never covers CI.
+              if path.startswith(".github/workflows/"):
+                  return False
+              return path.startswith(tuple(rules["skip_prefixes"])) or path.endswith(tuple(rules["skip_suffixes"]))
+
+
+          def applicable():
+              if os.environ["EVENT_NAME"] != "pull_request":
+                  print("Not a pull request: running everything")
+                  return True
+              base, head = os.environ["BASE_SHA"], os.environ["HEAD_SHA"]
+              # Normalized so that the rules file matches its own path in the diff.
+              rules_file = posixpath.normpath(os.environ["RULES_FILE"])
+              prefix = os.environ["REPOSITORY"] + "/"
+              caller = os.environ["CALLER_WORKFLOW_REF"].split("@", 1)[0]
+              if not base or not head or not caller.startswith(prefix):
+                  raise ValueError("pull request commits or caller workflow unknown")
+              rules = load_rules(base, rules_file)
+              protected = {rules_file, caller[len(prefix):]}
+              changes = changed_paths(base, head)
+              if not changes:
+                  annotation("warning", "Empty diff: running everything")
+                  return True
+              offending = [path for status, path in changes if not is_skippable(rules, protected, status, path)]
+              for path in offending[:5]:
+                  print(f"Runs everything: {path!r}")
+              return bool(offending)
+
+
+          try:
+              result = applicable()
+          except subprocess.CalledProcessError as error:
+              annotation("warning", f"Running everything: {error.stderr.decode('utf-8', 'replace').strip()}")
+              result = True
+          except Exception as error:
+              annotation("warning", f"Running everything: {error}")
+              result = True
+
+          line = f"applicable={str(result).lower()}"
+          print(line)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(line + "\n")
+          PY

@@ -12,6 +12,7 @@ Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines
   - [Org conformance](#org-conformance)
   - [Agent drift](#agent-drift)
   - [Coverage](#coverage)
+  - [PR route](#pr-route)
   - [Actionlint](#actionlint)
   - [Python publication](#python-publication)
   - [Call Redeployment Webhook](#call-redeployment-webhook)
@@ -325,6 +326,43 @@ jobs:
 ```
 
 Require `Tests success` only; the test jobs and `coverage` are declared optional in `BehindTheMusicTree/github-config`, which fails the repository when the gate does not need a job calling this workflow. A caller with a docs-only skip uses the scoped gate (`classify` job exposing `outputs.applicable`) described in that repository's README.
+
+### PR route
+
+Skips the test jobs of a pull request only when every changed path is explicitly known to have no effect on them (`BehindTheMusicTree/github-config#85`). It outputs `applicable` (`true`/`false`), the scope output of the scoped `Tests success` gate.
+
+**Workflow file:** `.github/workflows/pr-route.yml`
+
+| Input             | Default                 | Description                                       |
+| ----------------- | ----------------------- | ------------------------------------------------- |
+| `rules-file`      | `.github/pr-route.json` | Rules of the caller; a second scope uses another file. |
+| `runs-on`         | `ubuntu-latest`         | Runner label.                                     |
+| `timeout-minutes` | `5`                     | Job timeout.                                      |
+
+The rules file holds exactly these four arrays of non-empty strings:
+
+```json
+{
+  "skip_files": ["LICENSE", ".github/workflows/release.yml"],
+  "skip_prefixes": ["docs/", ".agents/"],
+  "skip_suffixes": [".md"],
+  "build_inputs": ["LICENSE", "packages/*/README.md"]
+}
+```
+
+`build_inputs` lists files the build reads: deleting (or renaming away) one runs everything, and `*` matches within one path segment. Add a path to the rules only after checking that the routed jobs do not read it.
+
+Rules are read from the PR base commit, so a PR that changes them is judged by the previous ones. `applicable` is `true` outside `pull_request` events, on an empty or unreadable diff, on a missing or invalid rules file (with a warning annotation) and on any unlisted path. The rules file and the calling workflow are never skippable; another workflow file is skippable only when named in `skip_files`.
+
+```yaml
+jobs:
+  route:
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/pr-route.yml@<release-tag-or-commit>
+  tests:
+    needs: [route]
+    if: needs.route.outputs.applicable == 'true'
+    # ...
+```
 
 ### Actionlint
 

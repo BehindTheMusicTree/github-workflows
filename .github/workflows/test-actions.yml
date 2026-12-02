@@ -76,6 +76,15 @@ jobs:
       - name: Verify thresholds, missing data and patch coverage
         run: bash .github/tests/coverage.sh
 
+  pr-route-tests:
+    name: pr-route workflow fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify the routing rules of the replaced routers
+        run: bash .github/tests/pr-route.sh
+
   release-script-tests:
     name: release script tests
     runs-on: ubuntu-latest
