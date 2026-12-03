@@ -22,7 +22,7 @@ jobs:
   release-tag:
     permissions:
       contents: write
-    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-tag.yml@19ffb004a0aba2e96e106c8c956e11b8c5cc0df3
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-tag.yml@b6b1f3922b06554dceac5fec7e7e5746b9bf7373
     with:
       app-id: ${{ vars.RELEASE_APP_ID }}
     secrets:
@@ -30,7 +30,7 @@ jobs:
 
   release-please:
     needs: release-tag
-    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-please.yml@19ffb004a0aba2e96e106c8c956e11b8c5cc0df3
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-please.yml@b6b1f3922b06554dceac5fec7e7e5746b9bf7373
     with:
       app-id: ${{ vars.RELEASE_PR_APP_ID }}
       release-policies: .github/release-policy.json
