@@ -305,6 +305,8 @@ The job fails when no report is found or when the reports hold no branch data. C
 
 Report paths are resolved against the files tracked by the repository (exact path, the Cobertura `<source>` roots, or a unique suffix match), so the same file reported under several prefixes counts once. A report path that is a suffix of several tracked files, or a `.xml` file in a `coverage-*` artifact that is not a Cobertura report (invalid XML, or a root other than `<coverage>`), fails the job: emit repository-relative paths (`relative_files = true` in coverage.py) and upload only coverage reports.
 
+On a pull request, a new non-empty file with the extension of the reported files, in a directory holding reported files, and absent from the reports fails the job, so an untested new module cannot hide from the patch figure. Test files are exempt, since coverage tools never report them: names containing `.test.` or `.spec.`, paths under `__tests__/`, `test_*.py`, `*_test.py`, `*_test.go` and `conftest.py`.
+
 A job that `needs` a test job is skipped when that job fails, and a skipped required check counts as passed. So `coverage` is not a required check itself: the caller's single required tests check (`Tests success`) is an `if: always()` gate that `needs` the test jobs **and** `coverage`, and fails when any of them is not successful. Call `coverage` without an `if`.
 
 ```yaml
