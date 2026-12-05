@@ -188,6 +188,12 @@ jobs:
                   # Files outside every directory holding reported files (tests, tooling) are usually excluded on purpose.
                   d = str(Path(path).parent)
                   return any(d == r or d.endswith('/' + r) or r.endswith('/' + d) or (d == '.' and r.startswith('/')) for r in report_dirs)
+
+              def is_test_file(path):
+                  # Test files colocated with the sources (vitest/jest, pytest, go) are never in the reports.
+                  p = Path(path)
+                  return ('__tests__' in p.parts or '.test.' in p.name or '.spec.' in p.name
+                          or re.fullmatch(r'test_.*\.py|.*_test\.(py|go)|conftest\.py', p.name) is not None)
               executable = covered = 0
               missed, unreported = [], []
               for status, path in zip(tokens[0::2], tokens[1::2]):
@@ -199,7 +205,7 @@ jobs:
                           start, count = int(m.group(1)), int(m.group(2) or 1)
                           added.update(range(start, start + count))
                   if match is None:
-                      if status == 'A' and added and Path(path).suffix in report_suffixes and in_reported_dir(path):
+                      if status == 'A' and added and Path(path).suffix in report_suffixes and in_reported_dir(path) and not is_test_file(path):
                           unreported.append(path)
                       continue
                   data = lines[match]
