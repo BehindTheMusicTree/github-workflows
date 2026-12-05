@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.9.1](https://github.com/BehindTheMusicTree/github-workflows/compare/v6.9.0...v6.9.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **coverage:** skip new test files in the unreported-source check ([#117](https://github.com/BehindTheMusicTree/github-workflows/issues/117)) ([28a2fad](https://github.com/BehindTheMusicTree/github-workflows/commit/28a2fadc9b2567b51ea0b1791fa4f34d24365d01))
+
 ## [6.9.0](https://github.com/BehindTheMusicTree/github-workflows/compare/v6.8.0...v6.9.0) (2026-12-02)
 
 
