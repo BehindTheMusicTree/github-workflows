@@ -1,0 +1,19 @@
+# Place at .github/workflows/prepare-release.yml in a Gitflow repository whose changelog is generated from PR titles.
+# Run it from develop to open release/X.Y.Z → main, or from a hotfix/* branch to add its release commit.
+# Keep examples/release-tag.yml (or the repository's release-tag caller) on main: it tags the merged release.
+name: Prepare release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prepare:
+    permissions:
+      contents: read
+      pull-requests: read
+    # Replace with the full merged, reviewed github-workflows commit SHA (same SHA as every other github-workflows caller).
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/prepare-release.yml@REPLACE_WITH_MERGED_COMMIT_SHA
+    with:
+      app-id: ${{ vars.RELEASE_PR_APP_ID }}
+    secrets:
+      release-pr-app-private-key: ${{ secrets.RELEASE_PR_APP_PRIVATE_KEY }}

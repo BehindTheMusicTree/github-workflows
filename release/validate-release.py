@@ -99,8 +99,8 @@ def policy_at(commit, path):
     return policy
 
 
-def changelog_section(text, version):
-    lines = text.splitlines()
+def changelog_headings(lines):
+    """Return (index, line) of every `## ` heading outside fenced code blocks."""
     headings = []
     fence = None
     for index, line in enumerate(lines):
@@ -114,6 +114,12 @@ def changelog_section(text, version):
             continue
         if fence is None and line.startswith("## "):
             headings.append((index, line))
+    return headings
+
+
+def changelog_section(text, version):
+    lines = text.splitlines()
+    headings = changelog_headings(lines)
     matches = [index for index, line in headings
                if re.fullmatch(r"## (?:\[" + re.escape(version) + r"\](?:\([^()\s]+\))?|" + re.escape(version) + r")(?:[^\S\n][^\n]*)?", line)]
     if len(matches) != 1:

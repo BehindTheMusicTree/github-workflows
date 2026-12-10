@@ -1,0 +1,133 @@
+# Prepares a release for Gitflow repositories that release without release-please: the version and the changelog
+# section are generated from the titles of the PRs merged since the latest release tag (release/prepare-release.py).
+# Dispatched on develop, it pushes release/X.Y.Z and opens its PR to main; on a hotfix/* branch it pushes the release
+# commit onto that branch and opens the PR to main if none is open. Tagging stays with release-tag.yml.
+# Helper scripts load from job.workflow_sha (the caller's pin of this workflow), so no caller code runs with App secrets.
+name: Prepare release
+
+on:
+  workflow_call:
+    inputs:
+      app-id:
+        description: Release PR GitHub App ID (no ruleset bypass; Contents and Pull requests write)
+        type: string
+        required: true
+      release-policy-path:
+        description: Release policy file
+        type: string
+        required: false
+        default: .github/release-policy.json
+    secrets:
+      release-pr-app-private-key:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: prepare-release-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Require the caller-pinned workflow commit
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+        run: |
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Workflow commit SHA unavailable' >&2; exit 1; }
+          test "$WORKFLOW_REPOSITORY" = BehindTheMusicTree/github-workflows || { echo 'Unexpected workflow repository' >&2; exit 1; }
+      - name: Require a dispatch on develop or a hotfix branch
+        id: mode
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          test "$EVENT" = workflow_dispatch || { echo "Unsupported event: $EVENT" >&2; exit 1; }
+          case "$REF" in
+            refs/heads/develop) echo mode=release >> "$GITHUB_OUTPUT" ;;
+            refs/heads/hotfix/?*) echo mode=hotfix >> "$GITHUB_OUTPUT" ;;
+            *) echo "Dispatch from develop or a hotfix/* branch, not $REF" >&2; exit 1 ;;
+          esac
+      - name: Require App configuration
+        env:
+          APP_ID: ${{ inputs.app-id }}
+          APP_PRIVATE_KEY: ${{ secrets.release-pr-app-private-key }}
+        run: |
+          test -n "$APP_ID" || { echo 'Release PR App ID missing' >&2; exit 1; }
+          test -n "$APP_PRIVATE_KEY" || { echo 'Release PR App private key missing' >&2; exit 1; }
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+          path: caller
+      - uses: actions/checkout@v5
+        with:
+          repository: BehindTheMusicTree/github-workflows
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+          path: foundation
+      - name: Create repository-scoped App token
+        id: app
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ inputs.app-id }}
+          private-key: ${{ secrets.release-pr-app-private-key }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      # The App token is not passed here: PR titles are read with the job's read-only token.
+      - name: Commit the release
+        id: release
+        working-directory: caller
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          POLICY: ${{ inputs.release-policy-path }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          bot_id=$(gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          python3 ../foundation/release/prepare-release.py "$POLICY" "$REPOSITORY" > "$RUNNER_TEMP/release.json"
+          jq -r '"version=\(.version)", "tag=\(.tag)"' "$RUNNER_TEMP/release.json" >> "$GITHUB_OUTPUT"
+          jq -r .notes "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/notes.md"
+          printf '\n\n---\nGenerated from the titles of the PRs merged since %s. Edit the changelog in this PR if an entry needs rewording.\n' \
+            "$(jq -r .previous_tag "$RUNNER_TEMP/release.json")" >> "$RUNNER_TEMP/notes.md"
+      - name: Push and open the release PR
+        working-directory: caller
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          MODE: ${{ steps.mode.outputs.mode }}
+          VERSION: ${{ steps.release.outputs.version }}
+          TAG: ${{ steps.release.outputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${REPOSITORY}.git"
+          if [[ "$MODE" == release ]]; then
+            branch="release/$VERSION"
+            if git ls-remote --exit-code --heads "$remote" "$branch" > /dev/null; then
+              echo "$branch already exists: merge or delete it before preparing another release" >&2
+              exit 1
+            fi
+          else
+            branch="$REF_NAME"
+          fi
+          # A hotfix branch that moved since the dispatch rejects this fast-forward-only push.
+          git push "$remote" "HEAD:refs/heads/$branch"
+          open=$(gh pr list --repo "$REPOSITORY" --head "$branch" --base main --state open --json url --jq '.[0].url')
+          if [[ -n "$open" ]]; then
+            echo "Release commit $TAG pushed to the open PR $open"
+          else
+            gh pr create --repo "$REPOSITORY" --head "$branch" --base main \
+              --title "chore(release): $TAG" --body-file "$RUNNER_TEMP/notes.md"
+          fi
