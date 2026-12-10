@@ -30,9 +30,9 @@ CONVENTIONAL = re.compile(
 SECTIONS = (('Added', {'feat'}), ('Fixed', {'fix'}), ('Changed', {'perf', 'refactor', 'docs', 'revert'}))
 MERGE_PR = re.compile(r'Merge pull request #(\d+) ')
 SQUASH_PR = re.compile(r' \(#(\d+)\)\Z')
-PULL_LINK = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)')
-MARKDOWN_LINK = re.compile(r'\[[^\]\n]*\]\([^)\n]*\)')
-BARE_REF = re.compile(r'(?<![\w/.-])#(\d+)\b')
+# This repository's own links, in the generator's /pull/ form or the older /issues/ form.
+OWN_LINK = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues)/(\d+)')
+SQUASH_REF = re.compile(r'\(#(\d+)\)')
 RELEASE_COMMIT = re.compile(r'chore\(release\)!?: ')
 VERSION_HEADING = re.compile(r'## \[?\d+\.\d+\.\d+\b')
 UNRELEASED_HEADING = re.compile(r'## \[?unreleased\b', re.IGNORECASE)
@@ -63,10 +63,9 @@ def is_ancestor(commit, other):
 
 
 def released_numbers(changelog, repository):
-    # Only this repository's pull links and bare "#N" in prose count: a link to another repository is not this PR.
-    own = {int(number) for name, number in PULL_LINK.findall(changelog) if name == repository}
-    prose = MARKDOWN_LINK.sub(' ', changelog)
-    return own | {int(number) for number in BARE_REF.findall(prose)}
+    # Links to other repositories and "PR #N" in prose are not this repository's PRs.
+    own = {int(number) for name, number in OWN_LINK.findall(changelog) if name.lower() == repository.lower()}
+    return own | {int(number) for number in SQUASH_REF.findall(changelog)}
 
 
 def collect(tag, repository, changelog, fetch):

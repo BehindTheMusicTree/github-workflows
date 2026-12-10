@@ -171,13 +171,19 @@ class PrepareReleaseTest(unittest.TestCase):
         self.assertEqual((result['version'], '#5' in result['notes']), ('1.2.1', False))
 
     def test_links_to_other_repositories_do_not_mark_a_pr_as_released(self):
-        changelog = CHANGELOG.format('1.2.0') + '- dep ([other#45](https://github.com/org/lib/pull/45))\n- dep ([#7](https://github.com/org/lib/pull/7))\n'
+        changelog = (CHANGELOG.format('1.2.0') + '- dep ([other#45](https://github.com/org/lib/pull/45))\n'
+                     '- dep ([#7](https://github.com/org/lib/pull/7))\n- mirror (PR #61)\n'
+                     '- old ([#9](https://github.com/org/repo/issues/9))\n')
         self.baseline(changelog=changelog)
         self.squash(45, 'fix: same number as upstream')
         self.squash(7, 'fix: same number as upstream')
+        self.squash(61, 'fix: mirrored upstream as PR #61')
+        self.squash(9, 'fix: already released through an issues link')
         notes = self.prepare()['notes']
         self.assertIn('[#45](https://github.com/org/repo/pull/45)', notes)
         self.assertIn('[#7](https://github.com/org/repo/pull/7)', notes)
+        self.assertIn('[#61]', notes)
+        self.assertNotIn('#9', notes)
 
     def test_unreleased_section_is_refused(self):
         self.baseline(changelog='# Changelog\n\n## [Unreleased]\n\n- x\n\n' + CHANGELOG.format('1.2.0')[13:])
