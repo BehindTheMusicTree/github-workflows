@@ -32,7 +32,7 @@ MERGE_PR = re.compile(r'Merge pull request #(\d+) ')
 SQUASH_PR = re.compile(r' \(#(\d+)\)\Z')
 # This repository's own links, in the generator's /pull/ form or the older /issues/ form.
 OWN_LINK = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues)/(\d+)')
-SQUASH_REF = re.compile(r'\(#(\d+)\)')
+SQUASH_REF = re.compile(r'\(#(\d+(?:, ?#\d+)*)\)')
 RELEASE_COMMIT = re.compile(r'chore\(release\)!?: ')
 VERSION_HEADING = re.compile(r'## \[?\d+\.\d+\.\d+\b')
 UNRELEASED_HEADING = re.compile(r'## \[?unreleased\b', re.IGNORECASE)
@@ -65,7 +65,8 @@ def is_ancestor(commit, other):
 def released_numbers(changelog, repository):
     # Links to other repositories and "PR #N" in prose are not this repository's PRs.
     own = {int(number) for name, number in OWN_LINK.findall(changelog) if name.lower() == repository.lower()}
-    return own | {int(number) for number in SQUASH_REF.findall(changelog)}
+    squashed = {int(number) for group in SQUASH_REF.findall(changelog) for number in re.findall(r'\d+', group)}
+    return own | squashed
 
 
 def collect(tag, repository, changelog, fetch):
