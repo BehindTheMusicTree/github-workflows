@@ -30,6 +30,9 @@ CONVENTIONAL = re.compile(
 SECTIONS = (('Added', {'feat'}), ('Fixed', {'fix'}), ('Changed', {'perf', 'refactor', 'docs', 'revert'}))
 MERGE_PR = re.compile(r'Merge pull request #(\d+) ')
 SQUASH_PR = re.compile(r' \(#(\d+)\)\Z')
+PULL_LINK = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)')
+MARKDOWN_LINK = re.compile(r'\[[^\]\n]*\]\([^)\n]*\)')
+BARE_REF = re.compile(r'(?<![\w/.-])#(\d+)\b')
 RELEASE_COMMIT = re.compile(r'chore\(release\)!?: ')
 VERSION_HEADING = re.compile(r'## \[?\d+\.\d+\.\d+\b')
 UNRELEASED_HEADING = re.compile(r'## \[?unreleased\b', re.IGNORECASE)
@@ -59,14 +62,16 @@ def is_ancestor(commit, other):
     return subprocess.run(['git', 'merge-base', '--is-ancestor', commit, other], check=False).returncode == 0
 
 
-def released_numbers(changelog):
-    found = re.findall(r'/pull/(\d+)\)|\[#(\d+)\]|\(#(\d+)\)', changelog)
-    return {int(number) for groups in found for number in groups if number}
+def released_numbers(changelog, repository):
+    # Only this repository's pull links and bare "#N" in prose count: a link to another repository is not this PR.
+    own = {int(number) for name, number in PULL_LINK.findall(changelog) if name == repository}
+    prose = MARKDOWN_LINK.sub(' ', changelog)
+    return own | {int(number) for number in BARE_REF.findall(prose)}
 
 
 def collect(tag, repository, changelog, fetch):
     """Return the release's changes as (title, link) pairs, oldest first."""
-    released = released_numbers(changelog)
+    released = released_numbers(changelog, repository)
     changes, numbers = [], set()
     for line in git('rev-list', '--first-parent', '--reverse', '--parents', f'{tag}..HEAD').splitlines():
         commit, *parents = line.split()
