@@ -339,7 +339,6 @@ Skips the test jobs of a pull request only when every changed path is explicitly
 | ----------------- | ----------------------- | ------------------------------------------------- |
 | `rules-file`      | `.github/pr-route.json` | Rules of the caller; a second scope uses another file. |
 | `runs-on`         | `ubuntu-latest`         | Runner label.                                     |
-| `timeout-minutes` | `5`                     | Job timeout.                                      |
 
 The rules file holds exactly these four arrays of non-empty strings:
 
