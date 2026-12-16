@@ -13,6 +13,7 @@ Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines
   - [Agent drift](#agent-drift)
   - [Coverage](#coverage)
   - [PR route](#pr-route)
+  - [Python check](#python-check)
   - [Actionlint](#actionlint)
   - [Python publication](#python-publication)
   - [Call Redeployment Webhook](#call-redeployment-webhook)
@@ -363,6 +364,26 @@ jobs:
     needs: [route]
     if: needs.route.outputs.applicable == 'true'
     # ...
+```
+
+### Python check
+
+Runs `bash scripts/check.sh <target>` (`lint` or `test`) of the caller after `uv sync --locked`.
+
+**Workflow file:** `.github/workflows/python-check.yml`
+
+A check that pulls Docker Hub images (testcontainers, for example) sets `dockerhub-login: true` and passes the org secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a read-only access token): anonymous pulls from shared runners hit Docker Hub's rate limit. The job fails before any work when the input is set and a secret is empty.
+
+```yaml
+jobs:
+  pytest:
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/python-check.yml@<release-tag-or-commit>
+    with:
+      target: test
+      dockerhub-login: true
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 ```
 
 ### Actionlint
