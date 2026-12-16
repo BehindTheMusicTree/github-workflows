@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.10.1](https://github.com/BehindTheMusicTree/github-workflows/compare/v6.10.0...v6.10.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **workflows:** use literal job timeouts in pr-route and python-check ([#128](https://github.com/BehindTheMusicTree/github-workflows/issues/128)) ([93cb5d0](https://github.com/BehindTheMusicTree/github-workflows/commit/93cb5d0fc838880e6edfe53c1addb0e761757ca4))
+
 ## [6.10.0](https://github.com/BehindTheMusicTree/github-workflows/compare/v6.9.1...v6.10.0) (2026-12-10)
 
 
