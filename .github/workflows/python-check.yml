@@ -38,10 +38,6 @@ on:
         description: Artifact name uploading coverage.xml (target test only); use the coverage-* form read by coverage.yml
         default: ''
         type: string
-      timeout-minutes:
-        description: Job timeout in minutes
-        default: 15
-        type: number
 
 permissions:
   contents: read
@@ -49,7 +45,7 @@ permissions:
 jobs:
   check:
     runs-on: ${{ inputs.runs-on }}
-    timeout-minutes: ${{ inputs.timeout-minutes }}
+    timeout-minutes: 15
     steps:
       - name: Validate inputs
         env:

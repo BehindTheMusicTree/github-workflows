@@ -19,10 +19,6 @@ on:
         description: Runner label
         default: ubuntu-latest
         type: string
-      timeout-minutes:
-        description: Job timeout in minutes
-        default: 5
-        type: number
     outputs:
       applicable:
         description: "false when every changed path of the pull request is skippable, true otherwise"
@@ -34,7 +30,7 @@ permissions:
 jobs:
   route:
     runs-on: ${{ inputs.runs-on }}
-    timeout-minutes: ${{ inputs.timeout-minutes }}
+    timeout-minutes: 5
     outputs:
       applicable: ${{ steps.route.outputs.applicable }}
     steps:
