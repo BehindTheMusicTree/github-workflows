@@ -38,6 +38,17 @@ on:
         description: Artifact name uploading coverage.xml (target test only); use the coverage-* form read by coverage.yml
         default: ''
         type: string
+      dockerhub-login:
+        description: Log in to Docker Hub before the check (needs both DOCKERHUB_* secrets), for checks that pull Docker Hub images
+        default: false
+        type: boolean
+    secrets:
+      DOCKERHUB_USERNAME:
+        description: Docker Hub account or organization name, read when dockerhub-login is true
+        required: false
+      DOCKERHUB_TOKEN:
+        description: Docker Hub read-only access token, read when dockerhub-login is true
+        required: false
 
 permissions:
   contents: read
@@ -51,6 +62,9 @@ jobs:
         env:
           TARGET: ${{ inputs.target }}
           COVERAGE_ARTIFACT: ${{ inputs.coverage-artifact }}
+          DOCKERHUB_LOGIN: ${{ inputs.dockerhub-login }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           case "$TARGET" in
             lint|test) ;;
@@ -62,6 +76,16 @@ jobs:
           if [[ -n "$COVERAGE_ARTIFACT" && "$COVERAGE_ARTIFACT" != coverage-* ]]; then
             echo "::error::coverage-artifact must match coverage-* to be read by coverage.yml"; exit 1
           fi
+          if [[ "$DOCKERHUB_LOGIN" == true && ( -z "$DOCKERHUB_USERNAME" || -z "$DOCKERHUB_TOKEN" ) ]]; then
+            echo "::error::dockerhub-login needs the DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets"; exit 1
+          fi
+      # Anonymous pulls from shared runners hit Docker Hub's per-IP rate limit (401/429 on testcontainers images).
+      - name: Log in to Docker Hub
+        if: ${{ inputs.dockerhub-login }}
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.ref }}
