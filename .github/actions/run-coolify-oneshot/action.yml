@@ -47,6 +47,15 @@ inputs:
     description: "Discord webhook to alert when the command fails, times out or the job is cancelled"
     required: false
     default: ""
+  pipeline_lock:
+    description: "'true' to bind-mount the host's deploy pipeline lock (the symlink ~/.deploy-locks/pipeline of the SSH user, resolved to its regular file) read-only at /run/deploy-pipeline.lock. When the lock is held the container exits 75: the command is not run and the output deferred is 'true'"
+    required: false
+    default: "false"
+
+outputs:
+  deferred:
+    description: "'true' when the pipeline lock was held (nothing ran, retry later), 'false' otherwise"
+    value: ${{ steps.run.outputs.deferred }}
 
 runs:
   using: composite
@@ -65,6 +74,7 @@ runs:
         SERVER_DEPLOY_USERNAME: ${{ inputs.server_deploy_username }}
         SERVER_DEPLOY_SSH_PRIVATE_KEY: ${{ inputs.server_deploy_ssh_private_key }}
         TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+        PIPELINE_LOCK: ${{ inputs.pipeline_lock }}
       run: |
         missing=()
         [ -z "$APP_NAME" ] && missing+=(app_name)
@@ -83,6 +93,10 @@ runs:
         fi
         if ! [[ "$TIMEOUT_MINUTES" =~ ^[1-9][0-9]*$ ]]; then
           echo "ERROR: timeout_minutes must be a positive integer, got '$TIMEOUT_MINUTES'." >&2
+          exit 1
+        fi
+        if [ "$PIPELINE_LOCK" != true ] && [ "$PIPELINE_LOCK" != false ]; then
+          echo "ERROR: pipeline_lock must be 'true' or 'false', got '$PIPELINE_LOCK'." >&2
           exit 1
         fi
 
@@ -137,6 +151,7 @@ runs:
         ssh-keyscan -H "${{ inputs.server_host }}" >> ~/.ssh/known_hosts
 
     - name: Run command on server
+      id: run
       shell: bash
       env:
         APP_NAME: ${{ inputs.app_name }}
@@ -146,6 +161,7 @@ runs:
         SSH_TARGET_HOST: ${{ inputs.server_host }}
         SERVER_DEPLOY_USERNAME: ${{ inputs.server_deploy_username }}
         TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+        PIPELINE_LOCK: ${{ inputs.pipeline_lock }}
         RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         LOCAL_ENV_FILE: ${{ steps.env.outputs.file }}
       run: |
@@ -158,11 +174,12 @@ runs:
         # command that could read stdin gets </dev/null.
         # ssh joins its arguments with spaces and the remote shell re-splits them, so each one is shell-quoted.
         remote_args=$(printf ' %q' "$APP_NAME" "$COOLIFY_ENVIRONMENT" "$IMAGE" "$TIMEOUT_MINUTES" "$RUN_ID" "$COMMAND" \
-          "$env_file")
+          "$env_file" "$PIPELINE_LOCK")
+        set +e
         ssh -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
           "$target" "bash -s --${remote_args}" <<'REMOTE'
         set -euo pipefail
-        app=$1 env_name=$2 image=$3 timeout_minutes=$4 run_id=$5 command=$6 env_file=$7
+        app=$1 env_name=$2 image=$3 timeout_minutes=$4 run_id=$5 command=$6 env_file=$7 pipeline_lock=$8
         name_prefix="${app}-oneshot-${env_name}"
         name="${name_prefix}-${run_id}"
 
@@ -182,8 +199,19 @@ runs:
         trap cleanup EXIT
 
         # A cancelled job can't always stop its remote container; the workflow's concurrency group
-        # serializes runs, so any earlier one-off for this app/env is stale.
-        docker ps -aq --filter "name=^${name_prefix}-" </dev/null | xargs -r docker rm -f >/dev/null
+        # serializes runs, so any earlier one-off for this app/env is stale. With the pipeline lock, an earlier
+        # one-off may still be migrating and holds the lock: skip the sweep and let the lock arbitrate.
+        # The alias is the host's contract (provisioned by its infrastructure): a symlink to the shared lock file.
+        # Refuse anything else, since a lock on the wrong file would silently exclude nothing.
+        lock_src=""
+        if [ "$pipeline_lock" = true ]; then
+          alias="${HOME}/.deploy-locks/pipeline"
+          [ -L "$alias" ] || { echo "ERROR: pipeline lock alias ~/.deploy-locks/pipeline is missing or not a symlink on this host." >&2; exit 1; }
+          lock_src=$(realpath -e "$alias") && [ -f "$lock_src" ] ||
+            { echo "ERROR: pipeline lock alias ~/.deploy-locks/pipeline does not resolve to a regular file." >&2; exit 1; }
+        else
+          docker ps -aq --filter "name=^${name_prefix}-" </dev/null | xargs -r docker rm -f >/dev/null
+        fi
 
         network=$(docker inspect "$containers" \
           --format '{{range $k, $_ := .NetworkSettings.Networks}}{{println $k}}{{end}}' </dev/null | head -n1)
@@ -193,8 +221,12 @@ runs:
         read -r -a cmd <<<"$command"
         echo "Running: ${command}"
         set +e
+        mount=()
+        if [ -n "$lock_src" ]; then
+          mount=(--mount "type=bind,src=${lock_src},dst=/run/deploy-pipeline.lock,readonly")
+        fi
         timeout --signal=TERM "${timeout_minutes}m" \
-          docker run --rm --name "$name" --network "$network" --env-file "$env_file" "$image" "${cmd[@]}" </dev/null
+          docker run --rm --name "$name" --network "$network" --env-file "$env_file" "${mount[@]}" "$image" "${cmd[@]}" </dev/null
         status=$?
         set -e
         if [ "$status" -eq 124 ]; then
@@ -202,6 +234,16 @@ runs:
         fi
         exit "$status"
         REMOTE
+        status=$?
+        set -e
+        # 75 is reserved for lock contention, and only the lock-enabled invocation may defer on it.
+        if [ "$status" -eq 75 ] && [ "$PIPELINE_LOCK" = true ]; then
+          echo "Deferred: the deploy pipeline lock is held, nothing was run."
+          echo "deferred=true" >>"$GITHUB_OUTPUT"
+          exit 0
+        fi
+        echo "deferred=false" >>"$GITHUB_OUTPUT"
+        exit "$status"
 
     - name: Alert Discord on failure
       if: (failure() || cancelled()) && inputs.discord_webhook_url != ''

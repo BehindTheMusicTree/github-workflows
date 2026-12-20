@@ -485,8 +485,13 @@ App-agnostic composite action: run a one-off command (typically database migrati
 | `server_deploy_ssh_private_key`  | Yes      | SSH private key for `server_host`                                                                    |
 | `timeout_minutes`                | No       | Max minutes before the command is stopped and the action fails. Default `60`                         |
 | `discord_webhook_url`            | No       | Discord webhook to alert when the command fails, times out or the job is cancelled                   |
+| `pipeline_lock`                  | No       | `true` to bind-mount the host deploy pipeline lock read-only at `/run/deploy-pipeline.lock`. Default `false` |
 
-Fails fast if any runtime env var is multiline (not expressible in `--env-file`), or unless exactly one non-preview container matches `app_name`/`coolify_environment`. Any earlier one-off container for the same app/environment is removed first, so rely on the caller's concurrency group to serialize runs.
+With `pipeline_lock: true`, the host must provide `~/.deploy-locks/pipeline` for the SSH user: a symlink to the shared lock file, provisioned by the host infrastructure. The action mounts the resolved file and fails before running anything if the symlink is missing, is not a symlink or does not resolve to a regular file.
+
+Output `deferred`: with `pipeline_lock: true`, exit code `75` means the lock was held: the command did not run, the step succeeds and `deferred` is `'true'`, so the caller retries later. Any other failure, including `75` with `pipeline_lock: false`, fails the step. The container must exit `75` only for lock contention.
+
+Fails fast if any runtime env var is multiline (not expressible in `--env-file`), or unless exactly one non-preview container matches `app_name`/`coolify_environment`. With `pipeline_lock: false`, any earlier one-off container for the same app/environment is removed first, so rely on the caller's concurrency group to serialize runs. With `pipeline_lock: true`, that removal is skipped: an earlier one-off still holding the lock keeps it, and the lock arbitrates.
 
 ```yaml
 - name: Run migrations
