@@ -92,6 +92,16 @@ export HEALTH_FIXTURE="$fixtures/health_numeric_commit.json"
 expect "health with a non-string commit" fail "reports no commit"
 export HEALTH_FIXTURE="$fixtures/health_malformed_commit.json"
 expect "health with a short commit" fail "reported a malformed commit"
+export HEALTH_FIXTURE="$fixtures/health_malformed_newline.json"
+expect "health commit with a newline" fail "reported a malformed commit"
+# A raw newline in the value would start a second annotation; escaping keeps it on the same line.
+output="$(bash "$script" 2>&1 || true)"
+if [[ "$output" == *$'\n'"::error::injected"* ]]; then
+  echo "FAIL: remote newline became a workflow command: $output"
+  exit 1
+fi
+echo "ok: remote newline stays inside one annotation"
+export HEALTH_FIXTURE="$fixtures/health_ahead.json"
 export HEALTH_FIXTURE="$fixtures/health_ahead.json"
 
 export COMPARE_STATUS=404
@@ -102,6 +112,10 @@ export COMPARE_FIXTURE="$fixtures/compare_unknown.json"
 expect "unexpected compare status" fail "unexpected compare status"
 export COMPARE_FIXTURE="$fixtures/compare_no_status.json"
 expect "compare without status" fail "has no status"
+export COMPARE_FIXTURE="$fixtures/compare_numeric_status.json"
+expect "compare with a non-string status" fail "has no status"
+export COMPARE_FIXTURE="$fixtures/compare_identical.json"
+expect "compare identical" pass "is compatible with client source"
 export COMPARE_FIXTURE="$fixtures/compare_ahead.json"
 
 export CURL_EXIT=6 HEALTH_STATUS=000
@@ -117,7 +131,7 @@ export ORIGIN_IP="192.0.2.10" HEALTH_URL="https://grow.test:8443/health/"
 expect "origin_ip with a port" pass "is compatible with client source"
 health_call="$(sed -n 1p "$CURL_LOG")"
 compare_call="$(sed -n 2p "$CURL_LOG")"
-if [[ "$health_call" != *"--resolve grow.test:8443:192.0.2.10"* || "$health_call" == *Authorization* ]]; then
+if [[ "$health_call" != *"--noproxy grow.test --resolve grow.test:8443:192.0.2.10"* || "$health_call" == *Authorization* ]]; then
   echo "FAIL: origin_ip: health call must pin the host without the token: $health_call"
   exit 1
 fi
@@ -126,6 +140,11 @@ if [[ "$compare_call" != *"Authorization: Bearer test-token"* ]]; then
   exit 1
 fi
 echo "ok: origin_ip pins the health host, and only GitHub calls carry the token"
+
+export ORIGIN_IP="192.0.2.10" HEALTH_URL="https://grow.test/health/"
+: >"$CURL_LOG"
+expect "origin_ip defaults to port 443" pass "is compatible with client source"
+[[ "$(sed -n 1p "$CURL_LOG")" == *"--resolve grow.test:443:192.0.2.10"* ]] || { echo "FAIL: origin_ip: no default port 443 in --resolve"; exit 1; }
 export ORIGIN_IP="" HEALTH_URL="https://grow.test/health/"
 
 export ORIGIN_IP="192.0.2.10" HEALTH_URL="http://grow.test/health/"
