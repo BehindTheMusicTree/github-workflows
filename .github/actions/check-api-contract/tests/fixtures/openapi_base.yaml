@@ -1,0 +1,22 @@
+openapi: 3.0.3
+info:
+  title: fixture
+  version: 1.0.0
+paths:
+  /songs/:
+    get:
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+  /genres/:
+    get:
+      responses:
+        '200':
+          description: ok

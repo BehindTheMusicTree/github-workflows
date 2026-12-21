@@ -1,0 +1,56 @@
+# App-agnostic composite action: fail unless the API at health_url contains the client's grow API
+# source commit and its OpenAPI contract has no breaking change against that source.
+# Linux x86_64 runners only (oasdiff is pinned for that platform).
+name: Check API contract
+
+description: Fail unless the API server contains the client's source commit and has no breaking OpenAPI change against it
+
+inputs:
+  health_url:
+    description: "Health endpoint returning JSON with a top-level `commit` (40-character SHA), e.g. https://api.example.com/health/"
+    required: true
+  source_commit:
+    description: "Commit of the API the client was generated from (40-character SHA)"
+    required: true
+  github_token:
+    description: "Token that reads the API repository (the workflow GITHUB_TOKEN works for a public repository)"
+    required: true
+  repository:
+    description: "API repository, owner/name"
+    required: false
+    default: BehindTheMusicTree/grow-the-music-tree-api
+  openapi_path:
+    description: "OpenAPI document path in the repository"
+    required: false
+    default: openapi.yaml
+  origin_ip:
+    description: "Optional origin IP for the HTTPS health endpoint"
+    required: false
+  github_api_url:
+    description: "GitHub REST API base URL"
+    required: false
+    default: https://api.github.com
+  raw_base_url:
+    description: "Base URL serving raw repository files"
+    required: false
+    default: https://raw.githubusercontent.com
+
+runs:
+  using: composite
+  steps:
+    - name: Install oasdiff
+      shell: bash
+      run: bash "${{ github.action_path }}/install-oasdiff.sh"
+
+    - name: Check API contract
+      shell: bash
+      env:
+        HEALTH_URL: ${{ inputs.health_url }}
+        SOURCE_COMMIT: ${{ inputs.source_commit }}
+        API_TOKEN: ${{ inputs.github_token }}
+        REPOSITORY: ${{ inputs.repository }}
+        OPENAPI_PATH: ${{ inputs.openapi_path }}
+        ORIGIN_IP: ${{ inputs.origin_ip }}
+        GITHUB_API_URL: ${{ inputs.github_api_url }}
+        RAW_BASE_URL: ${{ inputs.raw_base_url }}
+      run: bash "${{ github.action_path }}/check-api-contract.sh"
