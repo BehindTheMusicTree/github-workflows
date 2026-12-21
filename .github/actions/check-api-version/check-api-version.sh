@@ -7,7 +7,7 @@ health_url="${1:?health_url required}"
 min_version="${2:?min_version required}"
 origin_ip="${3:-}"
 
-min_re='^[0-9]+\.[0-9]+\.[0-9]+$'
+min_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 # SemVer 2.0: X.Y.Z[-prerelease][+build], without numeric identifiers that have leading zeros.
 semver_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
 leading_zero_re='(^|\.)0[0-9]+(\.|$)'
@@ -87,9 +87,9 @@ if ! actual="$(jq -er '.version' <<<"$body")"; then
 fi
 
 prerelease=""
-if [[ "$actual" == *-* ]]; then
-  prerelease="${actual#*-}"
-  prerelease="${prerelease%%+*}"
+core_and_prerelease="${actual%%+*}"
+if [[ "$core_and_prerelease" == *-* ]]; then
+  prerelease="${core_and_prerelease#*-}"
 fi
 if [[ ! "$actual" =~ $semver_re || "$prerelease" =~ $leading_zero_re ]]; then
   echo "::error::${health_url} reported a malformed version '${actual}'"

@@ -46,6 +46,8 @@ check '{"version":"19.0.0-01"}' 19.0.0 fail "SemVer: numeric prerelease with lea
 check '{"version":"19.0.0-"}' 19.0.0 fail "SemVer: empty prerelease"
 check '{"version":"19.0"}' 19.0.0 fail "SemVer: malformed core"
 check '{"version":"19.0.0+01"}' 19.0.0 pass "SemVer: build identifiers may keep leading zeros"
+check '{"version":"19.0.0+sha-01"}' 19.0.0 pass "SemVer: hyphen inside build metadata is not a prerelease"
+check '{"version":"14.5.0"}' 14.05.0 fail "malformed min_version with leading zero"
 
 mkdir "$tmp/bin"
 cat > "$tmp/bin/curl" <<'EOF'
