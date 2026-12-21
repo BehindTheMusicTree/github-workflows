@@ -15,7 +15,7 @@ ORIGIN_IP="${ORIGIN_IP:-}"
 
 hex40='^[0-9a-f]{40}$'
 if [[ ! "$SOURCE_COMMIT" =~ $hex40 ]]; then
-  echo "::error::source_commit must be a 40-character lowercase hex SHA (got '${SOURCE_COMMIT}')"
+  echo "::error::source_commit must be a 40-character lowercase hex SHA (got $(printf '%q' "$SOURCE_COMMIT"))"
   exit 1
 fi
 
@@ -58,7 +58,7 @@ if ! commit="$(jq -er '.commit | select(type == "string")' "$work/health.json")"
   exit 1
 fi
 if [[ ! "$commit" =~ $hex40 ]]; then
-  echo "::error::${HEALTH_URL} reported a malformed commit '${commit}'"
+  echo "::error::${HEALTH_URL} reported a malformed commit $(printf '%q' "$commit")"
   exit 1
 fi
 
@@ -70,15 +70,18 @@ fi
 fetch "${GITHUB_API_URL}/repos/${REPOSITORY}/compare/${SOURCE_COMMIT}...${commit}" "$work/compare.json" \
   -H "Accept: application/vnd.github+json" "${github_auth[@]}"
 require_2xx "compare ${SOURCE_COMMIT}...${commit}"
-relation="$(jq -er '.status' "$work/compare.json")"
+if ! relation="$(jq -er '.status | select(type == "string")' "$work/compare.json")"; then
+  echo "::error::compare response for ${SOURCE_COMMIT}...${commit} has no status"
+  exit 1
+fi
 case "$relation" in
-  ahead) ;;
+  ahead | identical) ;;
   behind | diverged)
     echo "::error::server ${commit} does not contain client source ${SOURCE_COMMIT} (compare status: ${relation})"
     exit 1
     ;;
   *)
-    echo "::error::unexpected compare status '${relation}' between ${SOURCE_COMMIT} and ${commit}"
+    echo "::error::unexpected compare status $(printf '%q' "$relation") between ${SOURCE_COMMIT} and ${commit}"
     exit 1
     ;;
 esac
