@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.14.0](https://github.com/BehindTheMusicTree/github-workflows/compare/v6.13.0...v6.14.0) (2026-12-21)
+
+
+### Features
+
+* **check-api-contract:** verify grow API contract against client source ([#139](https://github.com/BehindTheMusicTree/github-workflows/issues/139)) ([7e6441f](https://github.com/BehindTheMusicTree/github-workflows/commit/7e6441fbd355a0312a3eb83e1d0fb80b21f2e72d))
+
 ## [6.13.0](https://github.com/BehindTheMusicTree/github-workflows/compare/v6.12.0...v6.13.0) (2026-12-21)
 
 
