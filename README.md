@@ -530,6 +530,35 @@ When set, `origin_ip` selects the destination explicitly; the action never retri
     min_version: 14.5.0
 ```
 
+### Check API Contract
+
+App-agnostic composite action: fail unless the API at `health_url` reports the client's grow API source commit, or a commit that contains it and has no breaking OpenAPI change against it. The health endpoint must return a 40-character `commit`; a `null` or missing commit fails. The OpenAPI documents are read from the API repository at both commits and compared with `oasdiff breaking --fail-on ERR` (pinned to oasdiff 1.46.0, checksum verified).
+
+**Action path:** `.github/actions/check-api-contract`
+
+**Platform:** Linux x86_64 runners only (oasdiff is pinned for that platform).
+
+| Input            | Required | Description                                                                                  |
+| ---------------- | -------- | -------------------------------------------------------------------------------------------- |
+| `health_url`     | Yes      | Health endpoint returning JSON with a top-level 40-character `commit`                        |
+| `source_commit`  | Yes      | API commit the client was generated from (40-character lowercase SHA)                        |
+| `github_token`   | Yes      | Token that reads the API repository (the workflow `github.token` works for a public repository) |
+| `repository`     | No       | API repository, `owner/name` (default `BehindTheMusicTree/grow-the-music-tree-api`)          |
+| `openapi_path`   | No       | OpenAPI document path in the repository (default `openapi.yaml`)                             |
+| `origin_ip`      | No       | Connect to this origin IP using the HTTPS URL's hostname and TLS verification                |
+| `github_api_url` | No       | GitHub REST API base URL (default `https://api.github.com`)                                  |
+| `raw_base_url`   | No       | Base URL serving raw repository files (default `https://raw.githubusercontent.com`)          |
+
+The action installs oasdiff itself; the calling job needs no extra setup.
+
+```yaml
+- uses: BehindTheMusicTree/github-workflows/.github/actions/check-api-contract@vX.Y.Z
+  with:
+    health_url: https://grow-api-staging.${{ vars.DOMAIN_NAME }}/health/
+    source_commit: ${{ steps.client.outputs.grow_api_source }}
+    github_token: ${{ github.token }}
+```
+
 ### Deploy App Env File
 
 Uploads compose env files to `pool/compose/<app_name>/` on the server. Caller must upload an artifact (e.g. `app-env-files`) containing env files. Use **non-dotfile names** in the artifact (e.g. `env_api`, `env_gtmt_front`) so `upload-artifact` includes them; this workflow renames them to dotfiles (e.g. `.env_api`) before uploading.

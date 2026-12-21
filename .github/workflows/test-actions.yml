@@ -33,6 +33,19 @@ jobs:
       - name: Run check-api-version tests
         run: bash .github/actions/check-api-version/tests/check_api_version.sh
 
+  check-api-contract-tests:
+    name: check-api-contract shell tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install oasdiff
+        run: bash .github/actions/check-api-contract/install-oasdiff.sh
+
+      - name: Run check-api-contract tests
+        run: bash .github/actions/check-api-contract/tests/check_api_contract.sh
+
   run-coolify-oneshot-tests:
     name: run-coolify-oneshot shell tests
     runs-on: ubuntu-latest
