@@ -37,6 +37,15 @@ check '{"version":14}' 14.5.0 fail "non-string version"
 check 'not json' 14.5.0 fail "non-JSON payload"
 check '{"version":"14.5.0"}' 14.5 fail "malformed min_version"
 check __missing__ 14.5.0 fail "unreachable endpoint"
+check '{"version":"19.0.0"}' 19.0.0 pass "SemVer: equal release"
+check '{"version":"18.0.1"}' 19.0.0 fail "SemVer: previous major"
+check '{"version":"19.0.0-dev.5aa05fa2"}' 19.0.0 fail "SemVer: prerelease below its release"
+check '{"version":"19.0.0+dev.5aa05fa2"}' 19.0.0 pass "SemVer: build metadata ignored"
+check '{"version":"19.1.0-dev.abc"}' 19.0.0 pass "SemVer: later minor prerelease"
+check '{"version":"19.0.0-01"}' 19.0.0 fail "SemVer: numeric prerelease with leading zero"
+check '{"version":"19.0.0-"}' 19.0.0 fail "SemVer: empty prerelease"
+check '{"version":"19.0"}' 19.0.0 fail "SemVer: malformed core"
+check '{"version":"19.0.0+01"}' 19.0.0 pass "SemVer: build identifiers may keep leading zeros"
 
 mkdir "$tmp/bin"
 cat > "$tmp/bin/curl" <<'EOF'
@@ -73,5 +82,15 @@ for code in 28 60; do
   [[ "$output" == *"Could not reach"* ]]
 done
 echo "ok: origin routing and HTTP, timeout and TLS failures"
+
+# min_version is always a release, so prerelease ordering is checked on the function itself.
+eval "$(awk '/^compare_identifier\(\)/,/^}/; /^compare_semver\(\)/,/^}/' "$script")"
+ordered=(1.0.0-alpha 1.0.0-alpha.1 1.0.0-alpha.beta 1.0.0-beta 1.0.0-beta.2 1.0.0-beta.11 1.0.0-rc.1 1.0.0)
+for ((i = 0; i < ${#ordered[@]} - 1; i++)); do
+  [ "$(compare_semver "${ordered[i]}" "${ordered[i + 1]}")" = -1 ] || { echo "FAIL: ${ordered[i]} not below ${ordered[i + 1]}"; exit 1; }
+done
+[ "$(compare_semver 1.0.0-2 1.0.0-10)" = -1 ] || { echo 'FAIL: numeric prerelease identifiers compared as text'; exit 1; }
+[ "$(compare_semver 1.0.0+build.1 1.0.0+build.2)" = 0 ] || { echo 'FAIL: build metadata affects precedence'; exit 1; }
+echo "ok: SemVer prerelease precedence"
 
 echo "All check-api-version checks passed."
