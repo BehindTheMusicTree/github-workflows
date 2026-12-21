@@ -102,7 +102,6 @@ if [[ "$output" == *$'\n'"::error::injected"* ]]; then
 fi
 echo "ok: remote newline stays inside one annotation"
 export HEALTH_FIXTURE="$fixtures/health_ahead.json"
-export HEALTH_FIXTURE="$fixtures/health_ahead.json"
 
 export COMPARE_STATUS=404
 expect "compare HTTP 404" fail "HTTP 404 received"
