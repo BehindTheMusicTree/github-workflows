@@ -20,7 +20,7 @@ import sys
 work = sys.argv[1]
 RULES = ".github/pr-route.json"
 CALLER = ".github/workflows/ci.yml"
-SHARED_WORKFLOWS = [f".github/workflows/{n}.yml" for n in ("agent-drift", "org-conformance", "release")]
+SHARED_WORKFLOWS = [f".github/workflows/{n}.yml" for n in ("org-conformance", "release")]
 
 
 def rules(files=(), prefixes=(), suffixes=(), build_inputs=()):

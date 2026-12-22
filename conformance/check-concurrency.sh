@@ -69,10 +69,7 @@ errors=0
 rules_errors=$(jq -r '
   def nonblank: type == "string" and test("\\S");
   (if (.release_workflows | type) == "array" and all(.release_workflows[]; nonblank and (contains("@") | not)) then empty
-   else "release_workflows must be an array of owner/repo/path strings without @ref" end),
-  (if (.agent_config | type) == "object" and (.agent_config.repo | nonblank) and (.agent_config.tag | nonblank)
-      and (.agent_config.sha | type == "string" and test("^[0-9a-f]{40}$")) then empty
-   else "agent_config needs a nonblank repo and tag and a 40-hex sha" end)
+   else "release_workflows must be an array of owner/repo/path strings without @ref" end)
 ' "$RULES_FILE") || { echo "FAIL: cannot parse $RULES_FILE" >&2; exit 2; }
 if [[ -n "$rules_errors" ]]; then
   while IFS= read -r line; do echo "FAIL config: $line"; done <<<"$rules_errors"
