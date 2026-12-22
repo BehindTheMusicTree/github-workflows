@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.0.0](https://github.com/BehindTheMusicTree/github-workflows/compare/v6.15.0...v7.0.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* remove the agent-drift workflow and the agent instruction check ([#144](https://github.com/BehindTheMusicTree/github-workflows/issues/144))
+
+### Features
+
+* remove the agent-drift workflow and the agent instruction check ([#144](https://github.com/BehindTheMusicTree/github-workflows/issues/144)) ([2f1c76c](https://github.com/BehindTheMusicTree/github-workflows/commit/2f1c76c1c9ef9e564fa89c317dcf642a342d2b38))
+
 ## [6.15.0](https://github.com/BehindTheMusicTree/github-workflows/compare/v6.14.0...v6.15.0) (2026-12-22)
 
 
