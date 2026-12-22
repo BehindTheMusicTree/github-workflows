@@ -91,7 +91,12 @@ case "$1" in
     ;;
 esac
 EOF
-chmod +x "$bin/ssh" "$bin/scp" "$bin/docker"
+cat >"$bin/id" <<'EOF'
+#!/usr/bin/env bash
+# Reports another owner when FAKE_UID is set, so the owner check can be refused without root.
+if [ "${1:-}" = -u ] && [ -n "${FAKE_UID:-}" ]; then echo "$FAKE_UID"; else exec /usr/bin/id "$@"; fi
+EOF
+chmod +x "$bin/ssh" "$bin/scp" "$bin/docker" "$bin/id"
 
 lock="$tmp/real.lock"
 alias="$tmp/.deploy-locks/pipeline"
@@ -239,11 +244,16 @@ mkhome fence-symlink
 mkhome fence-mode
 mkhome fence-link
 mkhome fence-nolock
+mkhome fence-owner
 
 state="$tmp/.deploy-locks/grow-migration.state"
 printf 'idle\n' >"$state"
 chmod 600 "$state"
 inode_before=$(stat -c %i "$state")
+for home in fence-nolock fence-owner; do
+  printf 'idle\n' >"$tmp/$home/.deploy-locks/grow-migration.state"
+  chmod 600 "$tmp/$home/.deploy-locks/grow-migration.state"
+done
 
 invoke fence true "touch $tmp/ran-fence" MIGRATION_STATE=true
 [ "$(rc_of fence)" = 0 ] && ran ran-fence && [ "$(deferred_of fence)" = false ] || fail "fence, valid state: must run"
@@ -261,10 +271,12 @@ invoke fence-off true "touch $tmp/ran-fence-off" HOME="$tmp/fence-missing"
 ok "migration_state false: no state mount, the action creates no state file"
 
 # Refused before docker run, as an error (not a deferral): missing, symlink, mode 644, several links.
-refused() { # refused <label> <home> <message>
-  invoke "$1" true "touch $tmp/ran-$1" MIGRATION_STATE=true HOME="$2"
-  [ "$(rc_of "$1")" != 0 ] && [ "$(deferred_of "$1")" != true ] && grep -q "$3" "$tmp/log.$1" &&
-    ! calls "$1" "docker run" && ! ran "ran-$1" || fail "$1: must be refused before docker run"
+refused() { # refused <label> <home> <message> [VAR=value ...]
+  local label="$1" home="$2" message="$3"
+  shift 3
+  invoke "$label" true "touch $tmp/ran-$label" MIGRATION_STATE=true HOME="$home" "$@"
+  [ "$(rc_of "$label")" != 0 ] && [ "$(deferred_of "$label")" != true ] && grep -q "$message" "$tmp/log.$label" &&
+    ! calls "$label" "docker run" && ! ran "ran-$label" || fail "$label: must be refused before docker run"
 }
 refused fence-missing "$tmp/fence-missing" "must be a deploy-owned 0600 regular file with one link"
 
@@ -279,10 +291,13 @@ printf 'idle\n' >"$tmp/fence-link/other"
 chmod 600 "$tmp/fence-link/other"
 ln "$tmp/fence-link/other" "$tmp/fence-link/.deploy-locks/grow-migration.state"
 refused fence-link "$tmp/fence-link" "must be a deploy-owned 0600 regular file with one link"
+# The owner check is reached: the file is 0600 with one link, only the owner differs.
+refused fence-owner "$tmp/fence-owner" "must be a deploy-owned 0600 regular file with one link" FAKE_UID=4242
 [ ! -e "$tmp/fence-missing/.deploy-locks/grow-migration.state" ] || fail "refused run created the state file"
-ok "fence refused before docker run: missing, symlink, mode 644, several links"
+ok "fence refused before docker run: missing, symlink, mode 644, several links, foreign owner"
 
 # The remote step itself refuses migration_state without the lock, even if the input check is skipped.
 invoke fence-nolock false "touch $tmp/ran-fence-nolock" MIGRATION_STATE=true HOME="$tmp/fence-nolock"
-[ "$(rc_of fence-nolock)" != 0 ] && ! calls fence-nolock "docker run" && ! ran ran-fence-nolock || fail "migration_state without the lock must not run"
-ok "fence: migration_state without pipeline_lock refused before docker run"
+{ [ "$(rc_of fence-nolock)" != 0 ] && grep -q "migration_state requires pipeline_lock" "$tmp/log.fence-nolock" &&
+  ! calls fence-nolock "docker run" && ! ran ran-fence-nolock; } || fail "migration_state without the lock must be refused by the remote step"
+ok "fence: migration_state without pipeline_lock refused before docker run, with a valid state file"

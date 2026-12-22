@@ -227,8 +227,14 @@ runs:
           docker ps -aq --filter "name=^${name_prefix}-" </dev/null | xargs -r docker rm -f >/dev/null
         fi
 
+        network=$(docker inspect "$containers" \
+          --format '{{range $k, $_ := .NetworkSettings.Networks}}{{println $k}}{{end}}' </dev/null | head -n1)
+
+        docker pull -q "$image" </dev/null
+
         # The state file is the migration fence: it is opened read-write by the command under the lock, never created
-        # or reset here. Only this fixed path is mounted, so a symlink, a hard link or another owner is refused.
+        # or reset here. Only this fixed path is mounted, so a symlink, a hard link or another owner is refused. The
+        # checks run after the pull, which can take minutes, so that no file swapped meanwhile is mounted.
         state_src=""
         if [ "$migration_state" = true ]; then
           [ "$pipeline_lock" = true ] || { echo "ERROR: migration_state requires pipeline_lock: 'true'." >&2; exit 1; }
@@ -238,11 +244,6 @@ runs:
             { echo "ERROR: migration state ~/.deploy-locks/grow-migration.state must be a deploy-owned 0600 regular file with one link." >&2; exit 1; }
           state_src=$state
         fi
-
-        network=$(docker inspect "$containers" \
-          --format '{{range $k, $_ := .NetworkSettings.Networks}}{{println $k}}{{end}}' </dev/null | head -n1)
-
-        docker pull -q "$image" </dev/null
 
         read -r -a cmd <<<"$command"
         echo "Running: ${command}"
