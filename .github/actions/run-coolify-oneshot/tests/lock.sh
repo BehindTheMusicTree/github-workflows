@@ -63,20 +63,27 @@ case "$1" in
   inspect) echo coolify ;;
   run)
     shift
-    mount=""
+    mounts=()
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --rm) shift ;;
-        --mount) mount="$2"; shift 2 ;;
+        --mount) mounts+=("$2"); shift 2 ;;
         --name|--network|--env-file) shift 2 ;;
         *) break ;;
       esac
     done
     shift # image
     if [ -n "${FAKE_RUN_EXIT:-}" ]; then exit "$FAKE_RUN_EXIT"; fi
-    if [ -n "$mount" ]; then
-      [[ "$mount" == *",dst=/run/deploy-pipeline.lock,readonly" ]] || { echo "bad mount: $mount" >&2; exit 99; }
-      src="${mount#*src=}"
+    lock_mount=""
+    for mount in ${mounts[@]+"${mounts[@]}"}; do
+      case "$mount" in
+        *",dst=/run/deploy-pipeline.lock,readonly") lock_mount="$mount" ;;
+        "type=bind,src="*",dst=/run/deploy-migration.state") ;;
+        *) echo "bad mount: $mount" >&2; exit 99 ;;
+      esac
+    done
+    if [ -n "$lock_mount" ]; then
+      src="${lock_mount#*src=}"
       src="${src%%,dst=*}"
       exec flock -E 75 -n "$src" "$@"
     fi
@@ -102,7 +109,7 @@ invoke() {
   env -i PATH="$bin:/usr/bin:/bin" HOME="$tmp" TMPDIR="$tmp" LOG="$tmp/calls.$label" \
     APP_NAME=gtmt-api COOLIFY_ENVIRONMENT=staging IMAGE=example/app@sha256:0 COMMAND="$command" \
     SSH_TARGET_HOST=vps.test SERVER_DEPLOY_USERNAME=deploy TIMEOUT_MINUTES=5 RUN_ID=42-1 \
-    LOCAL_ENV_FILE="$envf" PIPELINE_LOCK="$pipeline_lock" GITHUB_OUTPUT="$out" "$@" \
+    LOCAL_ENV_FILE="$envf" PIPELINE_LOCK="$pipeline_lock" GITHUB_OUTPUT="$out" MIGRATION_STATE=false "$@" \
     bash --noprofile --norc -eo pipefail "$step" >"$tmp/log.$label" 2>&1 || rc=$?
   echo "$rc" >"$tmp/rc.$label"
 }
@@ -165,17 +172,36 @@ for home in missing parasite dangling; do
 done
 ok "invalid source: missing, parasite or dangling alias fails before docker run"
 
-# Invalid pipeline_lock value: rejected by the input check, before any ssh.
-for bad in "" "yes" "True" "$lock"; do
-  rc=0
+# check_inputs <pipeline_lock> <migration_state>: runs the input check alone, sets $check_rc and $tmp/check.log.
+check_inputs() {
+  check_rc=0
   env -i PATH="/usr/bin:/bin" APP_NAME=gtmt-api COOLIFY_ENVIRONMENT=staging COOLIFY_SUBDOMAIN=coolify \
     DOMAIN=example.test COOLIFY_API_TOKEN=t IMAGE=example/app@sha256:0 COMMAND=true SSH_TARGET_HOST=vps.test \
-    SERVER_DEPLOY_USERNAME=deploy SERVER_DEPLOY_SSH_PRIVATE_KEY=k TIMEOUT_MINUTES=5 PIPELINE_LOCK="$bad" \
-    bash --noprofile --norc -eo pipefail "$check_step" >"$tmp/check.log" 2>&1 || rc=$?
-  { [ "$rc" = 1 ] && grep -q "pipeline_lock must be 'true' or 'false'" "$tmp/check.log"; } ||
+    SERVER_DEPLOY_USERNAME=deploy SERVER_DEPLOY_SSH_PRIVATE_KEY=k TIMEOUT_MINUTES=5 \
+    PIPELINE_LOCK="$1" MIGRATION_STATE="$2" \
+    bash --noprofile --norc -eo pipefail "$check_step" >"$tmp/check.log" 2>&1 || check_rc=$?
+}
+
+# Invalid pipeline_lock value: rejected by the input check, before any ssh.
+for bad in "" "yes" "True" "$lock"; do
+  check_inputs "$bad" false
+  { [ "$check_rc" = 1 ] && grep -q "pipeline_lock must be 'true' or 'false'" "$tmp/check.log"; } ||
     fail "invalid pipeline_lock '$bad' must be rejected by the input check"
 done
 ok "invalid value: anything but 'true' or 'false' rejected by the input check, paths included"
+
+# Invalid migration_state value, and migration_state without pipeline_lock: both rejected by the input check.
+for bad in "" "yes" "True"; do
+  check_inputs true "$bad"
+  { [ "$check_rc" = 1 ] && grep -q "migration_state must be 'true' or 'false'" "$tmp/check.log"; } ||
+    fail "invalid migration_state '$bad' must be rejected by the input check"
+done
+check_inputs false true
+{ [ "$check_rc" = 1 ] && grep -q "migration_state requires pipeline_lock: 'true'" "$tmp/check.log"; } ||
+  fail "migration_state without pipeline_lock must be rejected by the input check"
+check_inputs true true
+[ "$check_rc" = 0 ] || fail "the valid pair true/true must pass the input check"
+ok "inputs: migration_state values checked, and it requires pipeline_lock"
 
 # Contention, host holder first: an invocation defers while another process holds the alias.
 flock -n "$alias" sleep 4000 &
@@ -201,3 +227,62 @@ wait_for "release after migration death" free
 invoke after true "touch $tmp/ran-after"
 { [ "$(rc_of after)" = 0 ] && [ "$(deferred_of after)" = false ] && ran ran-after; } || fail "lock not usable after holder death"
 ok "contention, invocation holder: concurrent deferred, lock reusable after holder death"
+
+# Migration fence: the state file is mounted read-write only when migration_state is true, under the lock, and only
+# when it is the deploy-owned 0600 regular file with one link. The action never creates, resets or replaces it.
+mkhome() { # mkhome <name>: a home with a valid pipeline alias, and no state file yet
+  mkdir -p "$tmp/$1/.deploy-locks"
+  ln -sfn "$lock" "$tmp/$1/.deploy-locks/pipeline"
+}
+mkhome fence-missing
+mkhome fence-symlink
+mkhome fence-mode
+mkhome fence-link
+mkhome fence-nolock
+
+state="$tmp/.deploy-locks/grow-migration.state"
+printf 'idle\n' >"$state"
+chmod 600 "$state"
+inode_before=$(stat -c %i "$state")
+
+invoke fence true "touch $tmp/ran-fence" MIGRATION_STATE=true
+[ "$(rc_of fence)" = 0 ] && ran ran-fence && [ "$(deferred_of fence)" = false ] || fail "fence, valid state: must run"
+calls fence "dst=/run/deploy-migration.state example/app@sha256:0" || fail "state file not mounted"
+! calls fence "deploy-migration.state,readonly" || fail "state file must be mounted read-write"
+calls fence "--mount type=bind,src=$lock,dst=/run/deploy-pipeline.lock,readonly" || fail "lock not mounted with the state"
+[ "$(stat -c %i "$state")" = "$inode_before" ] && [ "$(cat "$state")" = idle ] || fail "state file replaced or changed"
+ok "fence, valid state: read-write mount of the same file, next to the read-only lock"
+
+# Not requested: no state mount, and a missing state file is not an error.
+invoke fence-off true "touch $tmp/ran-fence-off" HOME="$tmp/fence-missing"
+[ "$(rc_of fence-off)" = 0 ] && ran ran-fence-off || fail "migration_state false must run without a state file"
+! calls fence-off "deploy-migration.state" || fail "state mounted without migration_state"
+[ ! -e "$tmp/fence-missing/.deploy-locks/grow-migration.state" ] || fail "state file created by the action"
+ok "migration_state false: no state mount, the action creates no state file"
+
+# Refused before docker run, as an error (not a deferral): missing, symlink, mode 644, several links.
+refused() { # refused <label> <home> <message>
+  invoke "$1" true "touch $tmp/ran-$1" MIGRATION_STATE=true HOME="$2"
+  [ "$(rc_of "$1")" != 0 ] && [ "$(deferred_of "$1")" != true ] && grep -q "$3" "$tmp/log.$1" &&
+    ! calls "$1" "docker run" && ! ran "ran-$1" || fail "$1: must be refused before docker run"
+}
+refused fence-missing "$tmp/fence-missing" "must be a deploy-owned 0600 regular file with one link"
+
+ln -s "$state" "$tmp/fence-symlink/.deploy-locks/grow-migration.state"
+refused fence-symlink "$tmp/fence-symlink" "is a symlink"
+
+printf 'idle\n' >"$tmp/fence-mode/.deploy-locks/grow-migration.state"
+chmod 644 "$tmp/fence-mode/.deploy-locks/grow-migration.state"
+refused fence-mode "$tmp/fence-mode" "must be a deploy-owned 0600 regular file with one link"
+
+printf 'idle\n' >"$tmp/fence-link/other"
+chmod 600 "$tmp/fence-link/other"
+ln "$tmp/fence-link/other" "$tmp/fence-link/.deploy-locks/grow-migration.state"
+refused fence-link "$tmp/fence-link" "must be a deploy-owned 0600 regular file with one link"
+[ ! -e "$tmp/fence-missing/.deploy-locks/grow-migration.state" ] || fail "refused run created the state file"
+ok "fence refused before docker run: missing, symlink, mode 644, several links"
+
+# The remote step itself refuses migration_state without the lock, even if the input check is skipped.
+invoke fence-nolock false "touch $tmp/ran-fence-nolock" MIGRATION_STATE=true HOME="$tmp/fence-nolock"
+[ "$(rc_of fence-nolock)" != 0 ] && ! calls fence-nolock "docker run" && ! ran ran-fence-nolock || fail "migration_state without the lock must not run"
+ok "fence: migration_state without pipeline_lock refused before docker run"
