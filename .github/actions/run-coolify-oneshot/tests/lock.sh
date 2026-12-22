@@ -60,6 +60,8 @@ cat >"$bin/docker" <<'EOF'
 echo "docker $*" >>"$LOG"
 case "$1" in
   ps) [[ " $* " == *" -aq "* ]] || echo gtmt-api-container ;;
+  pull) # FAKE_PULL_SWAP: replaces that file by a symlink during the pull, as a slow pull could let happen
+    if [ -n "${FAKE_PULL_SWAP:-}" ]; then rm -f "$FAKE_PULL_SWAP"; ln -s "$LOG" "$FAKE_PULL_SWAP"; fi ;;
   inspect) echo coolify ;;
   run)
     shift
@@ -293,6 +295,11 @@ ln "$tmp/fence-link/other" "$tmp/fence-link/.deploy-locks/grow-migration.state"
 refused fence-link "$tmp/fence-link" "must be a deploy-owned 0600 regular file with one link"
 # The owner check is reached: the file is 0600 with one link, only the owner differs.
 refused fence-owner "$tmp/fence-owner" "must be a deploy-owned 0600 regular file with one link" FAKE_UID=4242
+# The check runs after the pull: a file swapped during the pull is refused, not mounted.
+mkhome fence-swap
+printf 'idle\n' >"$tmp/fence-swap/.deploy-locks/grow-migration.state"
+chmod 600 "$tmp/fence-swap/.deploy-locks/grow-migration.state"
+refused fence-swap "$tmp/fence-swap" "is a symlink" FAKE_PULL_SWAP="$tmp/fence-swap/.deploy-locks/grow-migration.state"
 [ ! -e "$tmp/fence-missing/.deploy-locks/grow-migration.state" ] || fail "refused run created the state file"
 ok "fence refused before docker run: missing, symlink, mode 644, several links, foreign owner"
 
