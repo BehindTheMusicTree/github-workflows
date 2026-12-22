@@ -231,7 +231,7 @@ Required organization check for every repository, run on push and pull request. 
   A workflow triggered only by `workflow_call` must not declare workflow-level concurrency: its callers do.
 - **Shared issue forms**: [`conformance/check-issue-forms.sh`](conformance/check-issue-forms.sh) on the caller's checkout. GitHub replaces the whole organization default folder when a repository has a valid local template or `config.yml` in `.github/ISSUE_TEMPLATE`, so any repository other than `.github` fails on a file there, in `ISSUE_TEMPLATE/` or `docs/ISSUE_TEMPLATE/`, or on `ISSUE_TEMPLATE.md` (root, `docs/` or `.github/`). The `.github` repository must instead keep `bug-report.yml` (type `Bug`, label `needs-triage`), `feature-request.yml` (`Feature`, `needs-triage`), `tracking-issue.yml` (`Task`, `tracking`), `follow-up-action.yml` (`Task`, `follow-up`) as valid single-document YAML forms, and a `config.yml` with `blank_issues_enabled: true`.
 
-Rules and scripts are read at the reusable workflow's own commit (`job.workflow_sha`): the caller's pin selects them. Add `.github/workflows/org-conformance.yml` to the caller, pinned to the same github-workflows commit as its other calls (`release/check-workflow-pins.py` requires one commit in release-tag callers):
+Rules and scripts are read at the reusable workflow's own commit (`job.workflow_sha`): the caller's pin selects them. Add `.github/workflows/org-conformance.yml` to the caller, pinned to a github-workflows commit. It may differ from the release pins: [`release/check-workflow-pins.py`](release/check-workflow-pins.py) requires one commit only across the `release-tag`, `release-github`, `release-please` and `publish-python` calls:
 
 ```yaml
 name: Org conformance

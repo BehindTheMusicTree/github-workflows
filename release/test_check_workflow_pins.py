@@ -45,7 +45,8 @@ class CheckWorkflowPinsTests(unittest.TestCase):
             f'      - uses: BehindTheMusicTree/github-workflows/.github/actions/setup@v4.2.0\n'
             f'      - uses: BehindTheMusicTree/github-workflows/.github/actions/publish-python@{B}\n'
             f'  b:\n    uses: {BASE}release-tag.yml@{A}\n'
-            f'  c:\n    uses: {BASE}call-redeployment-webhook.yml@v1\n')})
+            f'  c:\n    uses: {BASE}call-redeployment-webhook.yml@v1\n'
+            f'  d:\n    uses: {BASE}org-conformance.yml@{B}\n')})
 
     def test_every_release_workflow_is_checked(self):
         for name in ('release-github', 'release-please', 'publish-python'):
