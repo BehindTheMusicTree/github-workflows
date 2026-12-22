@@ -51,6 +51,10 @@ inputs:
     description: "'true' to bind-mount the host's deploy pipeline lock (the symlink ~/.deploy-locks/pipeline of the SSH user, resolved to its regular file) read-only at /run/deploy-pipeline.lock. When the lock is held the container exits 75: the command is not run and the output deferred is 'true'"
     required: false
     default: "false"
+  migration_state:
+    description: "'true' to bind-mount the host's Grow migration state file (the regular file ~/.deploy-locks/grow-migration.state of the SSH user, deploy-owned 0600, one link) read-write at /run/deploy-migration.state. Requires pipeline_lock: 'true'. Only that file is mounted; the decision idle or not is taken by the command under the lock"
+    required: false
+    default: "false"
 
 outputs:
   deferred:
@@ -75,6 +79,7 @@ runs:
         SERVER_DEPLOY_SSH_PRIVATE_KEY: ${{ inputs.server_deploy_ssh_private_key }}
         TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
         PIPELINE_LOCK: ${{ inputs.pipeline_lock }}
+        MIGRATION_STATE: ${{ inputs.migration_state }}
       run: |
         missing=()
         [ -z "$APP_NAME" ] && missing+=(app_name)
@@ -97,6 +102,14 @@ runs:
         fi
         if [ "$PIPELINE_LOCK" != true ] && [ "$PIPELINE_LOCK" != false ]; then
           echo "ERROR: pipeline_lock must be 'true' or 'false', got '$PIPELINE_LOCK'." >&2
+          exit 1
+        fi
+        if [ "$MIGRATION_STATE" != true ] && [ "$MIGRATION_STATE" != false ]; then
+          echo "ERROR: migration_state must be 'true' or 'false', got '$MIGRATION_STATE'." >&2
+          exit 1
+        fi
+        if [ "$MIGRATION_STATE" = true ] && [ "$PIPELINE_LOCK" != true ]; then
+          echo "ERROR: migration_state requires pipeline_lock: 'true'." >&2
           exit 1
         fi
 
@@ -162,6 +175,7 @@ runs:
         SERVER_DEPLOY_USERNAME: ${{ inputs.server_deploy_username }}
         TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
         PIPELINE_LOCK: ${{ inputs.pipeline_lock }}
+        MIGRATION_STATE: ${{ inputs.migration_state }}
         RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         LOCAL_ENV_FILE: ${{ steps.env.outputs.file }}
       run: |
@@ -174,12 +188,12 @@ runs:
         # command that could read stdin gets </dev/null.
         # ssh joins its arguments with spaces and the remote shell re-splits them, so each one is shell-quoted.
         remote_args=$(printf ' %q' "$APP_NAME" "$COOLIFY_ENVIRONMENT" "$IMAGE" "$TIMEOUT_MINUTES" "$RUN_ID" "$COMMAND" \
-          "$env_file" "$PIPELINE_LOCK")
+          "$env_file" "$PIPELINE_LOCK" "$MIGRATION_STATE")
         set +e
         ssh -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
           "$target" "bash -s --${remote_args}" <<'REMOTE'
         set -euo pipefail
-        app=$1 env_name=$2 image=$3 timeout_minutes=$4 run_id=$5 command=$6 env_file=$7 pipeline_lock=$8
+        app=$1 env_name=$2 image=$3 timeout_minutes=$4 run_id=$5 command=$6 env_file=$7 pipeline_lock=$8 migration_state=$9
         name_prefix="${app}-oneshot-${env_name}"
         name="${name_prefix}-${run_id}"
 
@@ -218,12 +232,28 @@ runs:
 
         docker pull -q "$image" </dev/null
 
+        # The state file is the migration fence: it is opened read-write by the command under the lock, never created
+        # or reset here. Only this fixed path is mounted, so a symlink, a hard link or another owner is refused. The
+        # checks run after the pull, which can take minutes, so that no file swapped meanwhile is mounted.
+        state_src=""
+        if [ "$migration_state" = true ]; then
+          [ "$pipeline_lock" = true ] || { echo "ERROR: migration_state requires pipeline_lock: 'true'." >&2; exit 1; }
+          state="${HOME}/.deploy-locks/grow-migration.state"
+          [ -L "$state" ] && { echo "ERROR: migration state ~/.deploy-locks/grow-migration.state is a symlink." >&2; exit 1; }
+          [ -f "$state" ] && [ "$(stat -c '%h %u %a' "$state")" = "1 $(id -u) 600" ] ||
+            { echo "ERROR: migration state ~/.deploy-locks/grow-migration.state must be a deploy-owned 0600 regular file with one link." >&2; exit 1; }
+          state_src=$state
+        fi
+
         read -r -a cmd <<<"$command"
         echo "Running: ${command}"
         set +e
         mount=()
         if [ -n "$lock_src" ]; then
           mount=(--mount "type=bind,src=${lock_src},dst=/run/deploy-pipeline.lock,readonly")
+        fi
+        if [ -n "$state_src" ]; then
+          mount+=(--mount "type=bind,src=${state_src},dst=/run/deploy-migration.state")
         fi
         timeout --signal=TERM "${timeout_minutes}m" \
           docker run --rm --name "$name" --network "$network" --env-file "$env_file" "${mount[@]}" "$image" "${cmd[@]}" </dev/null

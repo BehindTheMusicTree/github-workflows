@@ -486,8 +486,11 @@ App-agnostic composite action: run a one-off command (typically database migrati
 | `timeout_minutes`                | No       | Max minutes before the command is stopped and the action fails. Default `60`                         |
 | `discord_webhook_url`            | No       | Discord webhook to alert when the command fails, times out or the job is cancelled                   |
 | `pipeline_lock`                  | No       | `true` to bind-mount the host deploy pipeline lock read-only at `/run/deploy-pipeline.lock`. Default `false` |
+| `migration_state`                | No       | `true` to bind-mount the host Grow migration state read-write at `/run/deploy-migration.state`. Requires `pipeline_lock: 'true'`. Default `false` |
 
 With `pipeline_lock: true`, the host must provide `~/.deploy-locks/pipeline` for the SSH user: a symlink to the shared lock file, provisioned by the host infrastructure. The action mounts the resolved file and fails before running anything if the symlink is missing, is not a symlink or does not resolve to a regular file.
+
+With `migration_state: true`, the host must provide `~/.deploy-locks/grow-migration.state` for the SSH user: a deploy-owned regular file, mode `0600`, one link, not a symlink. The action never creates or replaces it (the command decides idle or active under the lock). A missing or non-conforming file fails before anything runs.
 
 Output `deferred`: with `pipeline_lock: true`, exit code `75` means the lock was held: the command did not run, the step succeeds and `deferred` is `'true'`, so the caller retries later. Any other failure, including `75` with `pipeline_lock: false`, fails the step. The container must exit `75` only for lock contention.
 
