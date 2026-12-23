@@ -56,13 +56,12 @@ jobs:
       - name: Run pipeline lock tests
         run: bash .github/actions/run-coolify-oneshot/tests/lock.sh
 
-  agent-drift-tests:
-    name: agent drift fixture
+  conformance-tests:
+    name: org conformance fixtures
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
-      # Org conformance shares this required context so adding it needs no ruleset change.
       - name: Lint org conformance scripts
         if: ${{ !cancelled() }}
         run: shellcheck conformance/check-concurrency.sh conformance/check-issue-forms.sh .github/tests/check-concurrency.sh .github/tests/check-issue-forms.sh .github/tests/examples.sh
