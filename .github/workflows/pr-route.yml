@@ -115,6 +115,30 @@ jobs:
               return path.startswith(tuple(rules["skip_prefixes"])) or path.endswith(tuple(rules["skip_suffixes"]))
 
 
+          def is_within(path, target):
+              return target == "." or path == target or path.startswith(target + "/")
+
+
+          def linked_targets(rules, protected):
+              """Real paths read through the tracked symlinks that are not skippable, in the checked-out merge commit."""
+              root = os.path.realpath(".")
+              pending = {}
+              for entry in git("ls-files", "-s", "-z").decode("utf-8").split("\0"):
+                  if entry.startswith("120000 "):
+                      link = entry.split("\t", 1)[1]
+                      if not os.path.islink(link):
+                          raise ValueError(f"symlink not checked out: {link!r}")
+                      pending[link] = os.path.relpath(os.path.realpath(link), root)
+              # "D": losing the target of a build input is losing the build input.
+              reached = [link for link in pending if not is_skippable(rules, protected, "D", link)]
+              targets = []
+              while reached:
+                  targets += [pending.pop(link) for link in reached]
+                  # A link inside a directory that is read through another link is read too, even if skippable by its own path.
+                  reached = [link for link in pending if any(is_within(link, target) for target in targets)]
+              return targets
+
+
           def applicable():
               if os.environ["EVENT_NAME"] != "pull_request":
                   print("Not a pull request: running everything")
@@ -138,6 +162,9 @@ jobs:
                   for status, path, regular in changes
                   if not (regular and is_skippable(rules, protected, status, path))
               ]
+              if not offending:
+                  targets = linked_targets(rules, protected)
+                  offending = [path for _, path, _ in changes if any(is_within(path, target) for target in targets)]
               for path in offending[:5]:
                   print(f"Runs everything: {path!r}")
               return bool(offending)

@@ -82,14 +82,14 @@ def commit(repo, files, parent=None, gitlinks=None):
 
 
 def check(name, expected, ruleset, changes, head_rules=None, rules_path=RULES, base_only=None, submodule=False,
-          **overrides):
+          tracked=None, **overrides):
     """changes: (status, path[, content]) tuples, status among A, M, D, T (regular file replaced by content). base_only: files the base branch gained after
     the PR forked."""
     global counter
     counter += 1
     repo = os.path.join(work, f"repo{counter}")
     subprocess.run(["git", "init", "-q", repo], check=True, env=env)
-    fork = {"keep": "k"}
+    fork = {"keep": "k", **(tracked or {})}
     if ruleset is not None:
         fork[rules_path] = ruleset
     for status, path, *content in changes:
@@ -116,6 +116,8 @@ def check(name, expected, ruleset, changes, head_rules=None, rules_path=RULES, b
     head_sha = commit(repo, head, base_sha, gitlinks=links[1])
     if base_only is not None:
         base_sha = commit(repo, {**fork, **base_only}, base_sha, gitlinks=links[0])
+    if tracked:
+        git(repo, "checkout", "-q", "--force", "--detach", head_sha)
     output = os.path.join(repo, "output")
     run_env = {**env, "EVENT_NAME": "pull_request", "BASE_SHA": base_sha, "HEAD_SHA": head_sha, "RULES_FILE": rules_path,
                "REPOSITORY": "org/repo", "CALLER_WORKFLOW_REF": f"org/repo/{CALLER}@refs/pull/1/merge",
@@ -201,6 +203,30 @@ for changes in ([("T", "AGENTS.md", Link("/dev/null"))], [("A", "AGENTS.md", Lin
                 [("D", "AGENTS.md", Link("/dev/null"))],
                 [("T", "docs/a.md", Link("../src/x.py"))]):
     check(f"non-regular {changes}", "true", ALL_MD, changes)
+
+# the target of an unchanged symlink is read through the link
+DOCS = rules(prefixes=["docs/"], build_inputs=["pkg/README.md"])
+FILE_LINK = {"pkg/README.md": Link("../docs/readme.md")}
+DIR_LINK = {"pkg/docs": Link("../docs")}
+for status in "MDA":
+    check(f"file link target {status}", "true", DOCS, [(status, "docs/readme.md")], tracked=FILE_LINK)
+    check(f"directory link target {status}", "true", DOCS, [(status, "docs/a/b.md")], tracked=DIR_LINK)
+check("other file", "false", DOCS, m("docs/other.md"), tracked=FILE_LINK)
+check("sibling prefix", "false", DOCS, m("docs/ab.md"), tracked={"pkg/a": Link("../docs/a")})
+check("skippable link", "false", rules(prefixes=["docs/", ".agents/"]), m("docs/x.md"),
+      tracked={".agents/x.md": Link("../docs/x.md")})
+check("skippable build input link", "true", rules(suffixes=[".md"], build_inputs=["pkg/README.md"]), m("docs/readme.md"),
+      tracked=FILE_LINK)
+check("chain through a skippable link", "true", DOCS, m("docs/c.md"),
+      tracked={"pkg/a": Link("../docs/b.md"), "docs/b.md": Link("c.md")})
+check("skippable link in a linked directory", "true", rules(prefixes=["docs/", "notes/"]), m("notes/f.md"),
+      tracked={"pkg/docs": Link("../docs"), "docs/m.md": Link("../notes/f.md")})
+check("parent of a linked directory", "true", DOCS, m("docs/f.md"),
+      tracked={"d": Link("docs/sub"), "docs/sub/k": "k", "pkg/x": Link("../d/../f.md")})
+check("outside the repository", "false", DOCS, m("docs/x.md"),
+      tracked={"pkg/out": Link("/etc/hosts"), "pkg/up": Link("../../../nowhere")})
+check("link to the repository root", "true", DOCS, m("docs/x.md"), tracked={"pkg/root": Link("..")})
+check("link loop", "false", DOCS, m("docs/x.md"), tracked={"pkg/a": Link("b"), "pkg/b": Link("a")})
 
 # diff and base commit
 check("identical doc rename", "false", rules(suffixes=[".md"]), [("D", "a.md", "same"), ("A", "b.md", "same")])
