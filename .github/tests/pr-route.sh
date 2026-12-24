@@ -228,6 +228,28 @@ check("outside the repository", "false", DOCS, m("docs/x.md"),
 check("link to the repository root", "true", DOCS, m("docs/x.md"), tracked={"pkg/root": Link("..")})
 check("link loop", "false", DOCS, m("docs/x.md"), tracked={"pkg/a": Link("b"), "pkg/b": Link("a")})
 
+# a build input beneath a skippable link proves that the link is read
+TOOLS = rules(prefixes=["docs/", "tools/"], build_inputs=["tools/assets/logo.txt"])
+ASSETS = {"tools/assets": Link("../docs/assets")}
+LOGO = "docs/assets/logo.txt"
+for status in "DM":
+    check(f"build input beneath a skippable link {status}", "true", TOOLS, [(status, LOGO)], tracked=ASSETS)
+check("wildcard build input beneath a skippable link", "true",
+      rules(prefixes=["docs/", "tools/"], build_inputs=["tools/*/logo.txt"]), [("D", LOGO)], tracked=ASSETS)
+check("skippable link several levels above a build input", "true",
+      rules(prefixes=["docs/", "tools/"], build_inputs=["tools/a/b/logo.txt"]), [("D", "docs/b/logo.txt")],
+      tracked={"tools/a": Link("../docs")})
+check("build input beneath nested links", "true",
+      rules(prefixes=["docs/", "tools/", "notes/"], build_inputs=["tools/assets/img/logo.txt"]),
+      [("D", "notes/logo.txt")], tracked={**ASSETS, "docs/assets/img": Link("../../notes")})
+check("build input beneath a link named in skip_files", "true",
+      rules(files=["tools"], prefixes=["docs/"], build_inputs=["tools/logo.txt"]), [("D", "docs/logo.txt")],
+      tracked={"tools": Link("docs")})
+check("outside the linked directory", "false", TOOLS, [("D", "docs/other.txt")], tracked=ASSETS)
+check("sibling link of a build input", "false", TOOLS, [("D", "docs/other/logo.txt")],
+      tracked={"tools/asset": Link("../docs/other")})
+check("build input without a link", "false", TOOLS, [("D", LOGO)])
+
 # diff and base commit
 check("identical doc rename", "false", rules(suffixes=[".md"]), [("D", "a.md", "same"), ("A", "b.md", "same")])
 check("identical rename from source to doc", "true", rules(suffixes=[".md"]),

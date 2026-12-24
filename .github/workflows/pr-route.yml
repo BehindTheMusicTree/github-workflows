@@ -102,6 +102,13 @@ jobs:
               return len(parts) == len(wanted) and all(map(fnmatchcase, parts, wanted))
 
 
+          def may_contain(link, pattern):
+              """Whether a path matching the pattern can lie beneath the link."""
+              depth = link.count("/") + 1
+              wanted = pattern.split("/")
+              return len(wanted) > depth and matches(link, "/".join(wanted[:depth]))
+
+
           def is_skippable(rules, protected, status, path):
               if path in protected:
                   return False
@@ -130,7 +137,12 @@ jobs:
                           raise ValueError(f"symlink not checked out: {link!r}")
                       pending[link] = os.path.relpath(os.path.realpath(link), root)
               # "D": losing the target of a build input is losing the build input.
-              reached = [link for link in pending if not is_skippable(rules, protected, "D", link)]
+              reached = [
+                  link
+                  for link in pending
+                  if not is_skippable(rules, protected, "D", link)
+                  or any(may_contain(link, pattern) for pattern in rules["build_inputs"])
+              ]
               targets = []
               while reached:
                   targets += [pending.pop(link) for link in reached]
