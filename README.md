@@ -334,7 +334,7 @@ The rules file holds exactly these four arrays of non-empty strings:
 
 `build_inputs` lists files the build reads: deleting (or renaming away) one runs everything, and `*` matches within one path segment. Add a path to the rules only after checking that the routed jobs do not read it.
 
-Rules are read from the PR base commit, so a PR that changes them is judged by the previous ones. `applicable` is `true` outside `pull_request` events, on an empty or unreadable diff, on a missing or invalid rules file (with a warning annotation) and on any unlisted path. The rules file and the calling workflow are never skippable; another workflow file is skippable only when named in `skip_files`.
+Rules are read from the PR base commit, so a PR that changes them is judged by the previous ones. `applicable` is `true` outside `pull_request` events, on an empty or unreadable diff, on a missing or invalid rules file (with a warning annotation), on any unlisted path and on any symlink or submodule change. The rules file and the calling workflow are never skippable; another workflow file is skippable only when named in `skip_files`.
 
 ```yaml
 jobs:
