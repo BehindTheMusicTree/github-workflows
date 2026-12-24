@@ -249,6 +249,12 @@ check("outside the linked directory", "false", TOOLS, [("D", "docs/other.txt")],
 check("sibling link of a build input", "false", TOOLS, [("D", "docs/other/logo.txt")],
       tracked={"tools/asset": Link("../docs/other")})
 check("build input without a link", "false", TOOLS, [("D", LOGO)])
+# a file link has nothing beneath it, so a wildcard build input does not reach it
+check("file link under a wildcard build input", "false",
+      rules(prefixes=["docs/", "pkg/"], build_inputs=["pkg/*/README.md"]), m("docs/AGENTS.md"),
+      tracked={"pkg/CLAUDE.md": Link("../docs/AGENTS.md")})
+check("file link whose target directory became a file", "true", TOOLS, [("D", LOGO), ("A", "docs/assets", "x")],
+      tracked=ASSETS)
 
 # diff and base commit
 check("identical doc rename", "false", rules(suffixes=[".md"]), [("D", "a.md", "same"), ("A", "b.md", "same")])

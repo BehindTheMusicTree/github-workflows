@@ -126,7 +126,7 @@ jobs:
               return target == "." or path == target or path.startswith(target + "/")
 
 
-          def linked_targets(rules, protected):
+          def linked_targets(rules, protected, changes):
               """Real paths read through the tracked symlinks that are not skippable, in the checked-out merge commit."""
               root = os.path.realpath(".")
               pending = {}
@@ -137,11 +137,15 @@ jobs:
                           raise ValueError(f"symlink not checked out: {link!r}")
                       pending[link] = os.path.relpath(os.path.realpath(link), root)
               # "D": losing the target of a build input is losing the build input.
+              # A file link has nothing beneath it, unless the PR replaced its target directory with that file.
               reached = [
                   link
                   for link in pending
                   if not is_skippable(rules, protected, "D", link)
-                  or any(may_contain(link, pattern) for pattern in rules["build_inputs"])
+                  or (
+                      any(may_contain(link, pattern) for pattern in rules["build_inputs"])
+                      and (not os.path.isfile(link) or any(path.startswith(pending[link] + "/") for _, path, _ in changes))
+                  )
               ]
               targets = []
               while reached:
@@ -175,7 +179,7 @@ jobs:
                   if not (regular and is_skippable(rules, protected, status, path))
               ]
               if not offending:
-                  targets = linked_targets(rules, protected)
+                  targets = linked_targets(rules, protected, changes)
                   offending = [path for _, path, _ in changes if any(is_within(path, target) for target in targets)]
               for path in offending[:5]:
                   print(f"Runs everything: {path!r}")
