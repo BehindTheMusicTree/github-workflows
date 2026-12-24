@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.0.1](https://github.com/BehindTheMusicTree/github-workflows/compare/v7.0.0...v7.0.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **pr-route:** run everything on a symlink or submodule change ([#149](https://github.com/BehindTheMusicTree/github-workflows/issues/149)) ([5a12688](https://github.com/BehindTheMusicTree/github-workflows/commit/5a1268800e4a69f83c5cdac609b4297f7c02b71f))
+
 ## [7.0.0](https://github.com/BehindTheMusicTree/github-workflows/compare/v6.15.0...v7.0.0) (2026-12-22)
 
 
