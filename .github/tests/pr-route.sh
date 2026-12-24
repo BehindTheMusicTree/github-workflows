@@ -212,6 +212,7 @@ check("rules come from the base commit, not the head", "false", rules(suffixes=[
       base_only={RULES: rules(suffixes=[".py"])})
 check("rules tightened on base apply", "true", rules(suffixes=[".md"]), DOC, base_only={RULES: rules()})
 check("ignored submodule change is seen", "true", rules([".gitmodules"], suffixes=[".md"]), DOC, submodule=True)
+check("allowlisted submodule change", "true", rules(["sub"], suffixes=[".md"]), DOC, submodule=True)
 
 if failures:
     print("\n".join(failures), file=sys.stderr)
