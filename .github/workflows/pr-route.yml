@@ -80,14 +80,21 @@ jobs:
               return rules
 
 
+          REGULAR_OR_ABSENT = {"000000", "100644", "100755"}
+
+
           def changed_paths(base, head):
-              raw = git("diff", "--no-renames", "--ignore-submodules=none", "-z", "--name-status", f"{base}...{head}")
+              raw = git("diff", "--no-renames", "--ignore-submodules=none", "-z", "--raw", f"{base}...{head}")
               tokens = raw.decode("utf-8").split("\0")
               if tokens[-1] == "":
                   tokens.pop()
               if len(tokens) % 2:
                   raise ValueError("malformed diff")
-              return list(zip(tokens[::2], tokens[1::2]))
+              changes = []
+              for header, path in zip(tokens[::2], tokens[1::2]):
+                  old_mode, new_mode, _, _, status = header.removeprefix(":").split(" ")
+                  changes.append((status, path, {old_mode, new_mode} <= REGULAR_OR_ABSENT))
+              return changes
 
 
           def matches(path, pattern):
@@ -125,7 +132,12 @@ jobs:
               if not changes:
                   annotation("warning", "Empty diff: running everything")
                   return True
-              offending = [path for status, path in changes if not is_skippable(rules, protected, status, path)]
+              # A symlink or submodule can break a build whatever its path, so only regular files are skippable.
+              offending = [
+                  path
+                  for status, path, regular in changes
+                  if not (regular and is_skippable(rules, protected, status, path))
+              ]
               for path in offending[:5]:
                   print(f"Runs everything: {path!r}")
               return bool(offending)

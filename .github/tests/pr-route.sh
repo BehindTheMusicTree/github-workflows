@@ -59,6 +59,10 @@ counter = 0
 failures = []
 
 
+class Link(str):
+    """Content committed as a symlink to this target."""
+
+
 def git(repo, *args, stdin=None):
     return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, input=stdin, env=env).stdout
 
@@ -68,7 +72,8 @@ def commit(repo, files, parent=None, gitlinks=None):
     git(repo, "read-tree", "--empty")
     for path, content in files.items():
         blob = git(repo, "hash-object", "-w", "--stdin", stdin=content.encode()).strip().decode()
-        git(repo, "update-index", "--add", "--cacheinfo", "100644", blob, path)
+        mode = "120000" if isinstance(content, Link) else "100644"
+        git(repo, "update-index", "--add", "--cacheinfo", mode, blob, path)
     for path, sha in (gitlinks or {}).items():
         git(repo, "update-index", "--add", "--cacheinfo", "160000", sha, path)
     tree = git(repo, "write-tree").strip().decode()
@@ -78,7 +83,7 @@ def commit(repo, files, parent=None, gitlinks=None):
 
 def check(name, expected, ruleset, changes, head_rules=None, rules_path=RULES, base_only=None, submodule=False,
           **overrides):
-    """changes: (status, path[, content]) tuples, status among A, M, D. base_only: files the base branch gained after
+    """changes: (status, path[, content]) tuples, status among A, M, D, T (regular file replaced by content). base_only: files the base branch gained after
     the PR forked."""
     global counter
     counter += 1
@@ -90,7 +95,7 @@ def check(name, expected, ruleset, changes, head_rules=None, rules_path=RULES, b
     for status, path, *content in changes:
         # The base ruleset stays valid, otherwise a rules file change would fail closed and prove nothing.
         if status != "A" and path != rules_path:
-            fork[path] = content[0] if content else "old"
+            fork[path] = content[0] if content and status != "T" else "old"
     head = dict(fork)
     for status, path, *content in changes:
         if status == "D":
@@ -190,6 +195,13 @@ check("alternate rules file", "false", rules(suffixes=[".md"]), DOC, rules_path=
 check("alternate rules file is never skippable", "true", rules(suffixes=[".json"]), m(PERF), rules_path=PERF)
 check("non-canonical rules path stays protected", "true", rules(suffixes=[".json"]), m(RULES), RULES_FILE=f"./{RULES}")
 
+# only regular files are skippable: a symlink or a submodule can break a build whatever its path
+ALL_MD = rules(["AGENTS.md"], suffixes=[".md"])
+for changes in ([("T", "AGENTS.md", Link("/dev/null"))], [("A", "AGENTS.md", Link("/dev/null"))],
+                [("D", "AGENTS.md", Link("/dev/null"))],
+                [("T", "docs/a.md", Link("../src/x.py"))]):
+    check(f"non-regular {changes}", "true", ALL_MD, changes)
+
 # diff and base commit
 check("identical doc rename", "false", rules(suffixes=[".md"]), [("D", "a.md", "same"), ("A", "b.md", "same")])
 check("identical rename from source to doc", "true", rules(suffixes=[".md"]),
@@ -200,6 +212,7 @@ check("rules come from the base commit, not the head", "false", rules(suffixes=[
       base_only={RULES: rules(suffixes=[".py"])})
 check("rules tightened on base apply", "true", rules(suffixes=[".md"]), DOC, base_only={RULES: rules()})
 check("ignored submodule change is seen", "true", rules([".gitmodules"], suffixes=[".md"]), DOC, submodule=True)
+check("allowlisted submodule change", "true", rules(["sub"], suffixes=[".md"]), DOC, submodule=True)
 
 if failures:
     print("\n".join(failures), file=sys.stderr)
