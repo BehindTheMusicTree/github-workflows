@@ -56,7 +56,7 @@ permissions:
 jobs:
   check:
     runs-on: ${{ inputs.runs-on }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Validate inputs
         env:
