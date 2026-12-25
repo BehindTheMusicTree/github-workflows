@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.0.4](https://github.com/BehindTheMusicTree/github-workflows/compare/v7.0.3...v7.0.4) (2026-12-25)
+
+
+### Bug Fixes
+
+* **python-check:** raise the job timeout to 20 minutes ([#158](https://github.com/BehindTheMusicTree/github-workflows/issues/158)) ([568800f](https://github.com/BehindTheMusicTree/github-workflows/commit/568800fd6942b9b09843fd0d9553d62f9621cdb6))
+
 ## [7.0.3](https://github.com/BehindTheMusicTree/github-workflows/compare/v7.0.2...v7.0.3) (2026-12-24)
 
 
