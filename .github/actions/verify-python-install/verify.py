@@ -2,10 +2,12 @@
 """Install an exact package version from public PyPI within a bounded time."""
 
 import argparse
+from contextlib import suppress
 import logging
 import os
 from pathlib import Path
 import runpy
+import shutil
 import signal
 import subprocess
 import sys
@@ -22,29 +24,35 @@ def run_pip(command, *, timeout):
         try:
             return process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
             raise
 
 
-def verify_installable(package, version, *, run=run_pip, clock=time.monotonic, sleep=time.sleep):
+def verify_installable(package, version, directory, *, run=run_pip, clock=time.monotonic, sleep=time.sleep):
     name = ARTIFACT['canonical_name'](package)
     ARTIFACT['validate_version'](version, prerelease='.dev' in version)
     requirement = f'{name}=={version}'
     wait_seconds = ARTIFACT['DEFAULT_WAIT_SECONDS']
     deadline = clock() + wait_seconds
     while clock() < deadline:
-        with tempfile.TemporaryDirectory(prefix='pypi-install-') as target:
+        target = tempfile.mkdtemp(prefix='pypi-install-', dir=directory)
+        installed = False
+        try:
             remaining = deadline - clock()
             if remaining <= 0:
                 break
             command = [sys.executable, '-m', 'pip', '--isolated', '--no-input', 'install',
                        '--index-url', ARTIFACT['registry_url']('pypi') + '/simple', '--no-cache-dir',
                        '--ignore-installed', '--target', target, requirement]
-            try:
-                if run(command, timeout=remaining) == 0:
-                    return
-            except subprocess.TimeoutExpired:
-                break
+            installed = run(command, timeout=remaining) == 0
+            if installed:
+                return Path(target)
+        except subprocess.TimeoutExpired:
+            break
+        finally:
+            if not installed:
+                shutil.rmtree(target)
         delay = min(RETRY_DELAY, deadline - clock())
         if delay > 0:
             logging.info('Could not install %s; retrying in %gs', requirement, delay)
@@ -57,13 +65,15 @@ def main():
     parser.add_argument('package')
     parser.add_argument('version')
     args = parser.parse_args()
-    verify_installable(args.package, args.version)
+    with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+        target = verify_installable(args.package, args.version, os.environ['RUNNER_TEMP'])
+        output.write(f'install-path={target}\n')
 
 
 if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO, format='%(message)s')
     try:
         main()
-    except (ValueError, OSError) as error:
+    except (ValueError, KeyError, OSError) as error:
         logging.error('%s', error)
         sys.exit(1)

@@ -1,8 +1,10 @@
 import os
 from pathlib import Path
 import runpy
+import signal
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +14,9 @@ module = runpy.run_path(str(VERIFY))
 
 class VerifyInstallTests(unittest.TestCase):
     def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
         self.now = 0
         self.sleeps = []
         self.calls = []
@@ -26,7 +31,7 @@ class VerifyInstallTests(unittest.TestCase):
             target = Path(command[command.index('--target') + 1])
             self.assertTrue(target.is_dir())
             self.assertEqual(list(target.iterdir()), [])
-            (target / 'partial').touch()
+            (target / 'install_fixture.py').write_text('VALUE = 42\n')
             self.calls.append((self.now, timeout, command))
             self.targets.append(target)
             if isinstance(outcome, Exception):
@@ -34,13 +39,20 @@ class VerifyInstallTests(unittest.TestCase):
                 raise outcome
             return outcome(self.now) if callable(outcome) else outcome
 
+        target = None
         try:
-            module['verify_installable'](name, version, run=run, clock=lambda: self.now, sleep=sleep)
+            target = module['verify_installable'](name, version, self.directory, run=run,
+                                                  clock=lambda: self.now, sleep=sleep)
+            return target
         finally:
-            self.assertTrue(all(not target.exists() for target in self.targets))
+            self.assertEqual(list(self.directory.iterdir()), [target] if target else [])
 
     def test_exact_fresh_install_from_pypi(self):
-        self.verify(0)
+        target = self.verify(0)
+        result = subprocess.run([sys.executable, '-c', 'from install_fixture import VALUE; assert VALUE == 42'],
+                                cwd=self.directory, env={**os.environ, 'PYTHONPATH': str(target)},
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls, [(0, 660, [sys.executable, '-m', 'pip', '--isolated', '--no-input', 'install',
                           '--index-url', 'https://pypi.org/simple', '--no-cache-dir', '--ignore-installed',
                           '--target', str(self.targets[0]), 'example-pkg==1.2.3.dev38'])])
@@ -80,3 +92,17 @@ class VerifyInstallTests(unittest.TestCase):
             self.assertTrue(popen.call_args.kwargs['start_new_session'])
             self.assertEqual(popen.call_args.kwargs['env']['PIP_CONFIG_FILE'], os.devnull)
             process.wait.assert_called_once_with(timeout=7)
+
+    def test_pip_timeout_kills_the_process_group_and_propagates(self):
+        error = subprocess.TimeoutExpired('pip', 7)
+        with patch.object(subprocess, 'Popen') as popen, patch.object(os, 'killpg') as killpg:
+            process = popen.return_value.__enter__.return_value
+            process.wait.side_effect = error
+            process.pid = 123
+            for kill_error in (None, ProcessLookupError):
+                killpg.side_effect = kill_error
+                with self.subTest(kill_error=kill_error), self.assertRaises(subprocess.TimeoutExpired) as raised:
+                    module['run_pip'](['pip'], timeout=7)
+                self.assertIs(raised.exception, error)
+            self.assertEqual(killpg.call_count, 2)
+            killpg.assert_called_with(123, signal.SIGKILL)

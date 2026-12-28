@@ -234,7 +234,10 @@ The [installability action](.github/actions/verify-python-install/action.yml) al
 stable `X.Y.Z` pins. It needs Python with pip on a Linux runner and does not require checking
 out the caller. It tries a fresh install (including dependencies) from public PyPI every
 30 seconds after failure, with a 660-second deadline to cover the Simple index's 600-second
-cache. It does not check publication hashes or authenticate to another index.
+cache. It does not check publication hashes or authenticate to another index. Failed
+installs are discarded. The successful installation remains in a job-local directory;
+for a follow-up smoke test in that job, give the action step an `id` (for example `install`)
+and set `PYTHONPATH: ${{ steps.install.outputs.install-path }}` on the smoke-test step only.
 
 #### Two independently versioned packages
 
