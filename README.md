@@ -58,7 +58,7 @@ selected release policy (default `.github/release-policy.json`) must be valid wi
 canonical version/mirrors and populated release notes. Put the exact `package-name` in the
 policy's `outputs.packages` array. Only stable `X.Y.Z` versions are supported.
 The sdist must use pax tar headers: GNU-format ones, which old build backends write (e.g.
-`uv_build` before 0.13.17), fail the build.
+`uv_build` before 0.13.0), fail the build.
 
 | Input | Required | Default | Purpose |
 | --- | --- | --- | --- |

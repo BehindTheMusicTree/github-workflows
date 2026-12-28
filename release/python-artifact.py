@@ -117,7 +117,7 @@ def distributions(package, version, directory):
                 entries = archive.getmembers()
                 if has_gnu_headers(archive, entries):
                     raise ValueError(f'{path.name} has GNU-format tar headers instead of pax; '
-                                     'the build backend is likely too old (e.g. uv_build before 0.13.17)')
+                                     'the build backend is likely too old (e.g. uv_build before 0.13.0)')
                 members = [item for item in entries if item.name == stem + '/PKG-INFO']
                 if len(members) != 1 or not members[0].isfile():
                     raise ValueError('Expected one regular sdist PKG-INFO file')
