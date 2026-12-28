@@ -85,10 +85,18 @@ def has_gnu_headers(archive, members):
     return False
 
 
-def distributions(package, version, directory):
+def validate_version(version, *, prerelease=False):
+    number = r'(?:0|[1-9][0-9]*)'
+    triplet = rf'{number}\.{number}\.{number}'
+    pattern = rf'{triplet}\.dev{number}' if prerelease else triplet
+    if not isinstance(version, str) or not re.fullmatch(pattern, version):
+        expected = 'a prerelease X.Y.Z.devN' if prerelease else 'a stable X.Y.Z'
+        raise ValueError(f'Expected {expected} version')
+
+
+def distributions(package, version, directory, *, prerelease=False):
     name = canonical_name(package)
-    if not re.fullmatch(r'(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)', version):
-        raise ValueError('Expected a stable X.Y.Z version')
+    validate_version(version, prerelease=prerelease)
     files = [path for path in Path(directory).iterdir() if path.name != 'manifest.json']
     wheels = [path for path in files if path.name.endswith('.whl')]
     sdists = [path for path in files if path.name.endswith('.tar.gz')]
@@ -243,7 +251,7 @@ def verify(package, version, directory, opener=urlopen, registry='pypi',
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['manifest', 'prepare', 'verify'])
+    parser.add_argument('command', choices=['manifest', 'manifest-prerelease', 'prepare', 'verify'])
     parser.add_argument('package')
     parser.add_argument('version')
     parser.add_argument('directory', type=Path)
@@ -251,8 +259,8 @@ def main():
     parser.add_argument('--registry', default='pypi')
     parser.add_argument('--wait-seconds', type=int, default=DEFAULT_WAIT_SECONDS)
     args = parser.parse_args()
-    if args.command == 'manifest':
-        manifest = distributions(args.package, args.version, args.directory)
+    if args.command in ('manifest', 'manifest-prerelease'):
+        manifest = distributions(args.package, args.version, args.directory, prerelease=args.command == 'manifest-prerelease')
         (args.directory / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True) + '\n')
     elif args.command == 'prepare':
         if args.pending is None:

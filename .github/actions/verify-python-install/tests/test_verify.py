@@ -1,0 +1,82 @@
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+VERIFY = Path(__file__).resolve().parents[1] / 'verify.py'
+module = runpy.run_path(str(VERIFY))
+
+
+class VerifyInstallTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 0
+        self.sleeps = []
+        self.calls = []
+        self.targets = []
+
+    def verify(self, outcome, name='Example.Pkg', version='1.2.3.dev38'):
+        def sleep(seconds):
+            self.now += seconds
+            self.sleeps.append(seconds)
+
+        def run(command, *, timeout):
+            target = Path(command[command.index('--target') + 1])
+            self.assertTrue(target.is_dir())
+            self.assertEqual(list(target.iterdir()), [])
+            (target / 'partial').touch()
+            self.calls.append((self.now, timeout, command))
+            self.targets.append(target)
+            if isinstance(outcome, Exception):
+                self.now += timeout
+                raise outcome
+            return outcome(self.now) if callable(outcome) else outcome
+
+        try:
+            module['verify_installable'](name, version, run=run, clock=lambda: self.now, sleep=sleep)
+        finally:
+            self.assertTrue(all(not target.exists() for target in self.targets))
+
+    def test_exact_fresh_install_from_pypi(self):
+        self.verify(0)
+        self.assertEqual(self.calls, [(0, 660, [sys.executable, '-m', 'pip', '--isolated', '--no-input', 'install',
+                          '--index-url', 'https://pypi.org/simple', '--no-cache-dir', '--ignore-installed',
+                          '--target', str(self.targets[0]), 'example-pkg==1.2.3.dev38'])])
+        self.assertEqual(self.sleeps, [])
+
+    def test_install_can_succeed_after_index_cache_expires(self):
+        self.verify(lambda now: 0 if now >= 600 else 1, version='1.2.3')
+        self.assertEqual(self.calls[-1][:2], (600, 60))
+        self.assertEqual(self.calls[-1][2][-1], 'example-pkg==1.2.3')
+        self.assertEqual(len(set(self.targets)), 21)
+
+    def test_expiry_stops_retries(self):
+        with self.assertRaisesRegex(ValueError, 'example-pkg==1.2.3.dev38.*660s'):
+            self.verify(1)
+        self.assertEqual(sum(self.sleeps), 660)
+        self.assertEqual(self.calls[-1][:2], (630, 30))
+
+    def test_hanging_install_cannot_overrun_deadline(self):
+        with self.assertRaisesRegex(ValueError, 'not installable'):
+            self.verify(subprocess.TimeoutExpired('pip', 660))
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.now, 660)
+        self.assertEqual(self.sleeps, [])
+
+    def test_invalid_inputs_never_run_pip(self):
+        for name, version in (('--help', '1.2.3'), ('package[extra]', '1.2.3'), ('pkg', '>=1.2.3'),
+                              ('pkg', '1.2.3rc1'), ('pkg', '1.2.3.dev01'), ('pkg', '1.2.3; extra')):
+            with self.subTest(name=name, version=version), self.assertRaises(ValueError):
+                self.verify(0, name, version)
+        self.assertEqual(self.calls, [])
+
+    def test_pip_process_ignores_machine_configuration(self):
+        with patch.object(subprocess, 'Popen') as popen:
+            process = popen.return_value.__enter__.return_value
+            process.wait.return_value = 0
+            self.assertEqual(module['run_pip'](['pip'], timeout=7), 0)
+            self.assertTrue(popen.call_args.kwargs['start_new_session'])
+            self.assertEqual(popen.call_args.kwargs['env']['PIP_CONFIG_FILE'], os.devnull)
+            process.wait.assert_called_once_with(timeout=7)
