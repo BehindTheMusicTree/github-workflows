@@ -47,8 +47,17 @@ class VerifyInstallTests(unittest.TestCase):
         finally:
             self.assertEqual(list(self.directory.iterdir()), [target] if target else [])
 
-    def test_exact_fresh_install_from_pypi(self):
-        target = self.verify(0)
+    def test_exact_fresh_install_is_exposed_to_the_callers_smoke_test(self):
+        output = self.directory.parent / f'{self.directory.name}-github-output'
+        self.addCleanup(output.unlink, missing_ok=True)
+        main = module['main']
+        with patch.object(sys, 'argv', [str(VERIFY), 'Example.Pkg', '1.2.3.dev38']), \
+                patch.dict(os.environ, {'GITHUB_OUTPUT': str(output), 'RUNNER_TEMP': str(self.directory)}), \
+                patch.dict(main.__globals__, {'verify_installable': self.successful_install}):
+            main()
+        self.assertEqual(len(self.targets), 1)
+        self.assertEqual(output.read_text(), f'install-path={self.targets[0]}\n')
+        target = output.read_text().strip().split('=', 1)[1]
         result = subprocess.run([sys.executable, '-c', 'from install_fixture import VALUE; assert VALUE == 42'],
                                 cwd=self.directory, env={**os.environ, 'PYTHONPATH': str(target)},
                                 capture_output=True, text=True, check=False)
@@ -57,6 +66,10 @@ class VerifyInstallTests(unittest.TestCase):
                           '--index-url', 'https://pypi.org/simple', '--no-cache-dir', '--ignore-installed',
                           '--target', str(self.targets[0]), 'example-pkg==1.2.3.dev38'])])
         self.assertEqual(self.sleeps, [])
+
+    def successful_install(self, package, version, directory):
+        self.assertEqual(Path(directory), self.directory)
+        return self.verify(0, package, version)
 
     def test_install_can_succeed_after_index_cache_expires(self):
         self.verify(lambda now: 0 if now >= 600 else 1, version='1.2.3')
