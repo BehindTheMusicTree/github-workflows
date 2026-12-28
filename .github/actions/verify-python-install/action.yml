@@ -1,0 +1,23 @@
+name: Verify Python package is installable from PyPI
+description: Retry installation of an exact Python package version from the public PyPI index
+inputs:
+  package-name:
+    description: Python project name on PyPI
+    required: true
+  version:
+    description: Exact X.Y.Z or X.Y.Z.devN version
+    required: true
+outputs:
+  install-path:
+    description: Job-local directory containing the successful installation
+    value: ${{ steps.install.outputs.install-path }}
+runs:
+  using: composite
+  steps:
+    - name: Install from PyPI with bounded retries
+      id: install
+      shell: bash
+      env:
+        PACKAGE_NAME: ${{ inputs.package-name }}
+        PACKAGE_VERSION: ${{ inputs.version }}
+      run: python3 "$GITHUB_ACTION_PATH/verify.py" "$PACKAGE_NAME" "$PACKAGE_VERSION"

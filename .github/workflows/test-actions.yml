@@ -117,10 +117,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Install Python artifact test tools
-        run: python3 -m pip install build twine setuptools wheel
+        run: python3 -m pip install build twine setuptools wheel tomlkit PyYAML
       - name: Verify validation, collisions and retries without remote writes
         run: python3 -m unittest discover -s release -p 'test_*.py'
+      - name: Verify the PyPI installability action without remote writes
+        run: python3 -m unittest discover -s .github/actions/verify-python-install/tests
       - name: Verify npm partial-publication recovery with a simulated registry
         run: node --test release/test_npm_artifact.cjs
       - name: Lint release shell scripts
-        run: shellcheck .github/scripts/release.sh .github/scripts/tests/release.sh
+        run: shellcheck .github/scripts/release.sh .github/scripts/tests/release.sh release/build-python.sh

@@ -34,12 +34,18 @@ class PythonArtifactTests(unittest.TestCase):
         self.manifest = module.distributions('Example.Pkg', '1.2.3', self.dist)
         (self.dist / 'manifest.json').write_text(json.dumps(self.manifest))
 
-    def write_archives(self, name='example-pkg', version='1.2.3', tar_format=tarfile.PAX_FORMAT, extra=()):
+    def write_archives(self, name='example-pkg', version='1.2.3', tar_format=tarfile.PAX_FORMAT, extra=(),
+                       filename_version='1.2.3'):
+        if filename_version != '1.2.3':
+            self.wheel.unlink(missing_ok=True)
+            self.sdist.unlink(missing_ok=True)
+            self.wheel = self.dist / f'example_pkg-{filename_version}-py3-none-any.whl'
+            self.sdist = self.dist / f'example_pkg-{filename_version}.tar.gz'
         metadata = f'Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n'.encode()
         with zipfile.ZipFile(self.wheel, 'w') as archive:
-            archive.writestr('example_pkg-1.2.3.dist-info/METADATA', metadata)
+            archive.writestr(f'example_pkg-{filename_version}.dist-info/METADATA', metadata)
         with tarfile.open(self.sdist, 'w:gz', format=tar_format) as archive:
-            member = tarfile.TarInfo('example_pkg-1.2.3/PKG-INFO')
+            member = tarfile.TarInfo(f'example_pkg-{filename_version}/PKG-INFO')
             member.size = len(metadata)
             archive.addfile(member, io.BytesIO(metadata))
             for path in extra:
@@ -290,6 +296,39 @@ class PythonArtifactTests(unittest.TestCase):
     def test_pax_sdist_with_long_paths_passes(self):
         self.write_archives(extra=('example_pkg-1.2.3/' + 'x' * 120,))
         self.assertEqual(len(module.distributions('example-pkg', '1.2.3', self.dist)['files']), 2)
+
+    def test_prerelease_manifest_checks_both_formats_and_hashes(self):
+        version = '1.2.3.dev38'
+        self.write_archives(version=version, filename_version=version)
+        result = subprocess.run([sys.executable, module.__file__, 'manifest-prerelease', 'Example.Pkg',
+                                 version, str(self.dist)], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((self.dist / 'manifest.json').read_text()), {
+            'package': 'example-pkg', 'version': version, 'files': {
+                path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in (self.wheel, self.sdist)}})
+        for operation, extra in ((module.distributions, ()), (module.prepare, (self.root / 'pending',)),
+                                 (module.verify, ())):
+            lookup = {'opener': self.failing(AssertionError('must not query'))} if extra or operation is module.verify else {}
+            with self.subTest(operation=operation.__name__), self.assertRaisesRegex(ValueError, 'stable X.Y.Z'):
+                operation('example-pkg', version, self.dist, *extra, **lookup)
+
+    def test_prerelease_rejects_noncanonical_versions(self):
+        for version in ('1.2.3', '1.2.3rc1', '1.2.3.dev', '01.2.3.dev1', '1.2.3.dev01',
+                        '1.2.3.dev1+local', '1.2.3.dev١', '1.2.3.dev1\n'):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, 'X.Y.Z.devN'):
+                module.distributions('example-pkg', version, self.dist, prerelease=True)
+
+    def test_prerelease_rejects_invalid_distributions(self):
+        version = '1.2.3.dev38'
+        self.write_archives(version=version, filename_version='1.2.3.dev39')
+        with self.assertRaisesRegex(ValueError, 'Wheel filename'):
+            module.distributions('example-pkg', version, self.dist, prerelease=True)
+        self.write_archives(version='1.2.3', filename_version=version)
+        with self.assertRaisesRegex(ValueError, 'Distribution metadata'):
+            module.distributions('example-pkg', version, self.dist, prerelease=True)
+        self.write_archives(version=version, filename_version=version, tar_format=tarfile.GNU_FORMAT)
+        with self.assertRaisesRegex(ValueError, 'GNU-format'):
+            module.distributions('example-pkg', version, self.dist, prerelease=True)
 
     def test_invalid_package_or_unstable_version_fails(self):
         for package, version in [('bad/name', '1.2.3'), ('example-pkg', '1.2.3rc1'), ('example-pkg', '01.2.3')]:

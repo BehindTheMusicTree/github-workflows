@@ -1,0 +1,104 @@
+name: Build Python prerelease
+
+on:
+  workflow_call:
+    inputs:
+      package-name:
+        description: PyPI project name declared in the selected pyproject.toml
+        type: string
+        required: true
+      version:
+        description: Exact X.Y.Z.devN version to build; X.Y.Z must match project.version
+        type: string
+        required: true
+      package-directory:
+        description: Repository-relative package directory to build (no symlinks)
+        type: string
+        default: '.'
+      python-version:
+        description: Python version used to build the wheel and sdist
+        type: string
+        default: '3.12'
+      artifact-name:
+        description: Artifact containing the wheel, sdist and SHA-256 manifest
+        type: string
+        default: python-prerelease-distributions
+    outputs:
+      version:
+        description: Validated X.Y.Z.devN version
+        value: ${{ jobs.build.outputs.version }}
+      artifact-name:
+        description: Artifact to download in the caller's Trusted Publishing job
+        value: ${{ inputs.artifact-name }}
+      foundation-sha:
+        description: Exact foundation commit used for the build
+        value: ${{ jobs.build.outputs.foundation-sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.prerelease.outputs.version }}
+      foundation-sha: ${{ steps.foundation.outputs.sha }}
+    steps:
+      - name: Require the caller-pinned workflow commit
+        id: foundation
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+        run: |
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Workflow commit SHA unavailable' >&2; exit 1; }
+          test "$WORKFLOW_REPOSITORY" = BehindTheMusicTree/github-workflows
+          echo "sha=$WORKFLOW_SHA" >> "$GITHUB_OUTPUT"
+      - name: Require a push to the caller's integration branch
+        id: provenance
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DELETED: ${{ github.event.deleted }}
+        run: |
+          if [[ "$EVENT" != push || "$DELETED" != false || -z "$DEFAULT_BRANCH" || "$REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo 'Python prereleases require a non-deleted push to the caller repository default branch' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: caller
+      - uses: actions/checkout@v5
+        with:
+          repository: BehindTheMusicTree/github-workflows
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+          path: foundation
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Stage the prerelease version
+        id: prerelease
+        working-directory: caller
+        env:
+          PACKAGE: ${{ inputs.package-name }}
+          VERSION: ${{ inputs.version }}
+          PACKAGE_DIRECTORY: ${{ inputs.package-directory }}
+        run: |
+          python3 -m pip install tomlkit
+          python3 ../foundation/release/python-prerelease.py "$PACKAGE" "$VERSION" "$PACKAGE_DIRECTORY"
+      - name: Build and check wheel and sdist
+        working-directory: caller
+        env:
+          PACKAGE: ${{ inputs.package-name }}
+          VERSION: ${{ steps.prerelease.outputs.version }}
+          PACKAGE_DIRECTORY: ${{ inputs.package-directory }}
+        run: bash ../foundation/release/build-python.sh manifest-prerelease "$PACKAGE" "$VERSION" "$PACKAGE_DIRECTORY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ runner.temp }}/python-dist/
+          if-no-files-found: error

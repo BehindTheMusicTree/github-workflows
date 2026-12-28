@@ -172,6 +172,73 @@ The helper is standard-library-only. Its tests also build fixture packages: inst
 foundation CI job includes them automatically. Adoption still needs a live caller test
 against its configured PyPI Trusted Publisher; local tests never perform uploads.
 
+#### Development prereleases
+
+[`build-python-prerelease.yml`](.github/workflows/build-python-prerelease.yml) accepts only
+non-deletion pushes to the caller's default branch (for example `develop`). It takes a
+`package-name` and an exact `version` (`X.Y.Z.devN`), plus optional `package-directory`
+(default `.`), `python-version` (default `3.12`) and `artifact-name` (default
+`python-prerelease-distributions`). The selected `pyproject.toml` must declare a static
+`project.name` matching the package and a static `project.version` matching `X.Y.Z`.
+The workflow changes only `project.version` in its disposable checkout before it builds.
+It checks the resulting files and metadata, rejects GNU-format sdist headers, and returns
+`version`, `artifact-name` and `foundation-sha`. This path does not use a tag or modify a
+lockfile. The stable workflow and its `prepare` and `verify` commands remain stable-only.
+
+Keep the version calculation in the caller, including any project-specific release rules.
+For example, if the caller's `version` job exposes `0.8.0.dev38` as `version`, add the jobs
+below and replace `<foundation-sha>` with the same full commit SHA in each `uses` line.
+Register the caller workflow and its `pypi-next` environment with PyPI, not the reusable
+workflow. Remove the manifest before uploading: only the distributions go to PyPI.
+
+```yaml
+  build:
+    needs: version
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/build-python-prerelease.yml@<foundation-sha>
+    with:
+      package-name: example-pkg
+      version: ${{ needs.version.outputs.version }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi-next
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact-name }}
+          path: dist
+      - run: rm dist/manifest.json
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+
+  verify-installable:
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: BehindTheMusicTree/github-workflows/.github/actions/verify-python-install@<foundation-sha>
+        with:
+          package-name: example-pkg
+          version: ${{ needs.build.outputs.version }}
+```
+
+The [installability action](.github/actions/verify-python-install/action.yml) also accepts
+stable `X.Y.Z` pins. It needs Python with pip on a Linux runner and does not require checking
+out the caller. It tries a fresh install (including dependencies) from public PyPI every
+30 seconds after failure, with a 660-second deadline to cover the Simple index's 600-second
+cache. It does not check publication hashes or authenticate to another index. Failed
+installs are discarded. The successful installation remains in a job-local directory;
+for a follow-up smoke test in that job, give the action step an `id` (for example `install`)
+and set `PYTHONPATH: ${{ steps.install.outputs.install-path }}` on the smoke-test step only.
+
 #### Two independently versioned packages
 
 The example above already is the two-component case: the root (`v*`) and `graph/` (`graph-v*`)
