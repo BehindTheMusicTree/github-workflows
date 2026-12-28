@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.1.0](https://github.com/BehindTheMusicTree/github-workflows/compare/v7.0.4...v7.1.0) (2026-12-28)
+
+
+### Features
+
+* **release:** reject GNU sdists (migration: uv_build 0.13+) ([#162](https://github.com/BehindTheMusicTree/github-workflows/issues/162)) ([c6fb77c](https://github.com/BehindTheMusicTree/github-workflows/commit/c6fb77c1be1e1416092f773481538bf5bf354f79))
+
 ## [7.0.4](https://github.com/BehindTheMusicTree/github-workflows/compare/v7.0.3...v7.0.4) (2026-12-25)
 
 
