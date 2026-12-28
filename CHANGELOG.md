@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.2.0](https://github.com/BehindTheMusicTree/github-workflows/compare/v7.1.0...v7.2.0) (2026-12-28)
+
+
+### Features
+
+* **python:** share prerelease builds and PyPI install checks ([#164](https://github.com/BehindTheMusicTree/github-workflows/issues/164)) ([0f5b413](https://github.com/BehindTheMusicTree/github-workflows/commit/0f5b41325f09fdf65a2f4f08efc349ac4e1d5bf0))
+
 ## [7.1.0](https://github.com/BehindTheMusicTree/github-workflows/compare/v7.0.4...v7.1.0) (2026-12-28)
 
 
