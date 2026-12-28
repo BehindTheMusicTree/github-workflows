@@ -34,14 +34,16 @@ class PythonArtifactTests(unittest.TestCase):
         self.manifest = module.distributions('Example.Pkg', '1.2.3', self.dist)
         (self.dist / 'manifest.json').write_text(json.dumps(self.manifest))
 
-    def write_archives(self, name='example-pkg', version='1.2.3'):
+    def write_archives(self, name='example-pkg', version='1.2.3', tar_format=tarfile.PAX_FORMAT, extra=()):
         metadata = f'Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n'.encode()
         with zipfile.ZipFile(self.wheel, 'w') as archive:
             archive.writestr('example_pkg-1.2.3.dist-info/METADATA', metadata)
-        with tarfile.open(self.sdist, 'w:gz') as archive:
+        with tarfile.open(self.sdist, 'w:gz', format=tar_format) as archive:
             member = tarfile.TarInfo('example_pkg-1.2.3/PKG-INFO')
             member.size = len(metadata)
             archive.addfile(member, io.BytesIO(metadata))
+            for path in extra:
+                archive.addfile(tarfile.TarInfo(path))
 
     def page(self, manifest_files=None, **changes):
         data = {'meta': {'api-version': '1.1'}, 'name': 'example-pkg', 'files': [
@@ -278,6 +280,16 @@ class PythonArtifactTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 module.distributions('example-pkg', '1.2.3', self.dist)
             renamed.rename(path)
+
+    def test_gnu_format_sdist_fails(self):
+        for extra in ((), ('example_pkg-1.2.3/' + 'x' * 120,)):
+            self.write_archives(tar_format=tarfile.GNU_FORMAT, extra=extra)
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, r'example_pkg-1\.2\.3\.tar\.gz.*GNU'):
+                module.distributions('example-pkg', '1.2.3', self.dist)
+
+    def test_pax_sdist_with_long_paths_passes(self):
+        self.write_archives(extra=('example_pkg-1.2.3/' + 'x' * 120,))
+        self.assertEqual(len(module.distributions('example-pkg', '1.2.3', self.dist)['files']), 2)
 
     def test_invalid_package_or_unstable_version_fails(self):
         for package, version in [('bad/name', '1.2.3'), ('example-pkg', '1.2.3rc1'), ('example-pkg', '01.2.3')]:

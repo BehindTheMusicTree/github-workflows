@@ -22,6 +22,9 @@ from urllib.request import Request, urlopen
 import zipfile
 
 
+# Magic and version fields of a GNU tar header; PyPI will require pax sdists.
+GNU_TAR_MAGIC = b'ustar  \x00'
+
 # Closed table: the registry input selects a base URL, it never supplies one.
 REGISTRY_URLS = {'pypi': 'https://pypi.org', 'testpypi': 'https://test.pypi.org'}
 
@@ -73,6 +76,15 @@ def canonical_name(name):
     return re.sub(r'[-_.]+', '-', name).lower()
 
 
+def has_gnu_headers(archive, members):
+    # `offset` is a member's first header (a GNU long-name one included), `offset_data - 512` its last.
+    for offset in sorted({start for item in members for start in (item.offset, item.offset_data - 512)}):
+        archive.fileobj.seek(offset + 257)
+        if archive.fileobj.read(len(GNU_TAR_MAGIC)) == GNU_TAR_MAGIC:
+            return True
+    return False
+
+
 def distributions(package, version, directory):
     name = canonical_name(package)
     if not re.fullmatch(r'(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)', version):
@@ -102,7 +114,11 @@ def distributions(package, version, directory):
             if not separator or canonical_name(project) != name or file_version != version:
                 raise ValueError('Sdist filename differs from the intended package/version')
             with tarfile.open(path, 'r:gz') as archive:
-                members = [item for item in archive.getmembers() if item.name == stem + '/PKG-INFO']
+                entries = archive.getmembers()
+                if has_gnu_headers(archive, entries):
+                    raise ValueError(f'{path.name} has GNU-format tar headers instead of pax; '
+                                     'the build backend is likely too old (e.g. uv_build before 0.13.17)')
+                members = [item for item in entries if item.name == stem + '/PKG-INFO']
                 if len(members) != 1 or not members[0].isfile():
                     raise ValueError('Expected one regular sdist PKG-INFO file')
                 metadata = archive.extractfile(members[0]).read()
