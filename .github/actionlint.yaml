@@ -21,3 +21,9 @@ paths:
   .github/workflows/prepare-release.yml:
     ignore:
       - 'property "workflow_(?:sha|repository)" is not defined in object type'
+  .github/workflows/publish-npm.yml:
+    ignore:
+      - 'property "workflow_(?:sha|repository)" is not defined in object type'
+  .github/workflows/finalize-npm.yml:
+    ignore:
+      - 'property "workflow_(?:sha|repository)" is not defined in object type'

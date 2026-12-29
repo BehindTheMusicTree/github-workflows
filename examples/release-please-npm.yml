@@ -1,0 +1,86 @@
+# Place at .github/workflows/publish.yml in an npm publisher; keep the filename registered as its npm Trusted
+# Publisher, with "Allow npm publish" enabled. The GitHub Release exists only once npm serves every package:
+# tag -> prepare -> publish -> finalize -> release-please.
+# Replace REPLACE_WITH_MERGED_COMMIT_SHA with one full merged, reviewed github-workflows commit SHA.
+name: Publish to npm
+on:
+  push:
+    branches: [main]
+  # Recovery when GitHub created no run for a release push: replays that push's validation on the given commit.
+  workflow_dispatch:
+    inputs:
+      release-commit:
+        description: Full SHA of the release commit on main whose push produced no run
+        type: string
+        required: true
+permissions:
+  contents: read
+# One run per pushed commit, never cancelled or replaced: release-tag validates only before..after, so a replaced run would leave its bump untagged.
+concurrency:
+  group: publish-${{ inputs.release-commit || github.sha }}
+  cancel-in-progress: false
+jobs:
+  tag:
+    permissions:
+      contents: write
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-tag.yml@REPLACE_WITH_MERGED_COMMIT_SHA
+    with:
+      app-id: ${{ vars.RELEASE_APP_ID }}
+    secrets:
+      release-app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+  prepare:
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/publish-npm.yml@REPLACE_WITH_MERGED_COMMIT_SHA
+    with:
+      release-tag: ${{ needs.tag.outputs.tag }}
+      node-version: '24'
+      # Values embedded in the packages at build time; never secrets.
+      # build-env: |
+      #   ORG_NAME=${{ vars.ORG_NAME }}
+  publish:
+    needs: [tag, prepare]
+    if: needs.tag.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The only job with id-token: it installs and builds nothing from this repository.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: BehindTheMusicTree/github-workflows
+          ref: ${{ needs.prepare.outputs.foundation-sha }}
+          path: foundation
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.prepare.outputs.artifact-name }}
+          path: dist
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - run: npm install -g npm@11.21.1
+      - name: Publish the missing archives with Trusted Publishing
+        run: node foundation/release/npm-publication.cjs publish dist
+  finalize:
+    needs: [tag, publish]
+    if: needs.tag.outputs.tag != ''
+    permissions:
+      contents: write
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/finalize-npm.yml@REPLACE_WITH_MERGED_COMMIT_SHA
+    with:
+      release-tag: ${{ needs.tag.outputs.tag }}
+  release-please:
+    needs: [tag, finalize]
+    # Ordinary pushes have no tag, so publication is skipped and reconciliation still runs.
+    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.tag.outputs.tag == '' || needs.finalize.result == 'success') }}
+    uses: BehindTheMusicTree/github-workflows/.github/workflows/release-please.yml@REPLACE_WITH_MERGED_COMMIT_SHA
+    with:
+      app-id: ${{ vars.RELEASE_PR_APP_ID }}
+      release-policies: .github/release-policy.json
+      # Publishes without human review once the required checks pass; see README "Auto-merging release PRs".
+      # auto-merge: true
+    secrets:
+      release-pr-app-private-key: ${{ secrets.RELEASE_PR_APP_PRIVATE_KEY }}

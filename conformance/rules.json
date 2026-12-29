@@ -1,5 +1,7 @@
 {
   "release_workflows": [
+    "BehindTheMusicTree/github-workflows/.github/workflows/finalize-npm.yml",
+    "BehindTheMusicTree/github-workflows/.github/workflows/publish-npm.yml",
     "BehindTheMusicTree/github-workflows/.github/workflows/publish-python.yml",
     "BehindTheMusicTree/github-workflows/.github/workflows/release-github.yml",
     "BehindTheMusicTree/github-workflows/.github/workflows/release-please.yml",

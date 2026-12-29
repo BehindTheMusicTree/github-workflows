@@ -49,7 +49,7 @@ class CheckWorkflowPinsTests(unittest.TestCase):
             f'  d:\n    uses: {BASE}org-conformance.yml@{B}\n')})
 
     def test_every_release_workflow_is_checked(self):
-        for name in ('release-github', 'release-please', 'publish-python'):
+        for name in ('release-github', 'release-please', 'publish-python', 'publish-npm', 'finalize-npm'):
             with self.assertRaises(ValueError):
                 self.run_check({'r.yml': f'jobs:\n  a:\n    uses: {BASE}{name}.yml@{B}\n'})
 

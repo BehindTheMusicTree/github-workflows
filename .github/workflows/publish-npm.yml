@@ -1,0 +1,129 @@
+# Builds and packs the release policy's npm packages. Publication stays in the caller (Trusted Publishing is
+# registered against its workflow file); finalize-npm.yml then gates the GitHub Release on the registry.
+name: Prepare npm publication
+
+on:
+  workflow_call:
+    inputs:
+      release-tag:
+        description: Tag output of a release-tag.yml job in the same run (for example needs.tag.outputs.tag)
+        required: true
+        type: string
+      release-policy-path:
+        description: Repository-relative release policy; its outputs.packages lists the npm packages
+        default: .github/release-policy.json
+        type: string
+      artifact-name:
+        description: Artifact containing the package archives and npm-manifest.json
+        default: npm-packages
+        type: string
+      node-version:
+        description: Node.js version; set exactly one of node-version and node-version-file
+        default: ''
+        type: string
+      node-version-file:
+        description: Repository-relative file naming the Node.js version
+        default: ''
+        type: string
+      build-env:
+        description: Non-secret KEY=value lines exported to the package builds
+        default: ''
+        type: string
+    outputs:
+      artifact-name:
+        description: Artifact to download in the caller's Trusted Publishing job
+        value: ${{ inputs.artifact-name }}
+      foundation-sha:
+        description: Exact foundation commit providing npm-publication.cjs to the caller's publication job
+        value: ${{ jobs.build.outputs.foundation-sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      foundation-sha: ${{ steps.foundation.outputs.sha }}
+    steps:
+      - name: Require the caller-pinned workflow commit
+        id: foundation
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+        run: |
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Workflow commit SHA unavailable' >&2; exit 1; }
+          test "$WORKFLOW_REPOSITORY" = BehindTheMusicTree/github-workflows
+          echo "sha=$WORKFLOW_SHA" >> "$GITHUB_OUTPUT"
+      - name: Require a main push or release-commit dispatch and a release tag
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DELETED: ${{ github.event.deleted }}
+          RELEASE_COMMIT: ${{ github.event.inputs.release-commit }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+        run: |
+          test "$REF" = refs/heads/main
+          case "$EVENT" in
+            push) test "$DELETED" = false; test -z "$RELEASE_COMMIT" ;;
+            workflow_dispatch) test -n "$RELEASE_COMMIT" || { echo 'release-commit input missing' >&2; exit 1; } ;;
+            *) echo "Unsupported event: $EVENT" >&2; exit 1 ;;
+          esac
+          test -n "$RELEASE_TAG" || { echo 'release-tag is empty: no release tag was created in this run' >&2; exit 1; }
+      - name: Require exactly one Node.js version source
+        env:
+          NODE_VERSION: ${{ inputs.node-version }}
+          NODE_VERSION_FILE: ${{ inputs.node-version-file }}
+        run: |
+          if [ -n "$NODE_VERSION" ] && [ -n "$NODE_VERSION_FILE" ] || [ -z "$NODE_VERSION$NODE_VERSION_FILE" ]; then
+            echo 'Set exactly one of node-version and node-version-file' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v5
+        with:
+          # The release commit, not the tag: a tag pointing anywhere else is then rejected.
+          ref: ${{ github.event.inputs.release-commit || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: caller
+      - uses: actions/checkout@v5
+        with:
+          repository: BehindTheMusicTree/github-workflows
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+          path: foundation
+      - name: Fetch the release tag
+        working-directory: caller
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash ../foundation/release/fetch-release-tag.sh
+      - name: Validate tag provenance and release notes
+        working-directory: caller
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          RELEASE_POLICY_PATH: ${{ inputs.release-policy-path }}
+        run: python3 ../foundation/release/github-release.py notes "$RUNNER_TEMP/release-notes.md"
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          package_json_file: caller/package.json
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          node-version-file: ${{ inputs.node-version-file && format('caller/{0}', inputs.node-version-file) || '' }}
+      - name: Install dependencies
+        working-directory: caller
+        run: pnpm install --frozen-lockfile
+      - name: Build and pack every declared package
+        working-directory: caller
+        env:
+          BUILD_ENV: ${{ inputs.build-env }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          RELEASE_POLICY_PATH: ${{ inputs.release-policy-path }}
+        run: node ../foundation/release/npm-publication.cjs pack "$RELEASE_POLICY_PATH" "$RELEASE_TAG" "$RUNNER_TEMP/npm-dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ runner.temp }}/npm-dist/
+          if-no-files-found: error

@@ -1,0 +1,82 @@
+# Creates the GitHub Release only once npmjs.org serves every package of the manifest with its integrity.
+name: Finalize npm publication
+
+on:
+  workflow_call:
+    inputs:
+      release-tag:
+        description: Tag output of a release-tag.yml job in the same run (for example needs.tag.outputs.tag)
+        required: true
+        type: string
+      release-policy-path:
+        description: Repository-relative release policy; its outputs.packages lists the npm packages
+        default: .github/release-policy.json
+        type: string
+      artifact-name:
+        description: Artifact containing the package archives and npm-manifest.json
+        default: npm-packages
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # Above the 600 s registry wait of npm-publication.cjs.
+    timeout-minutes: 15
+    steps:
+      - name: Require the caller-pinned workflow commit
+        id: foundation
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+        run: |
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Workflow commit SHA unavailable' >&2; exit 1; }
+          test "$WORKFLOW_REPOSITORY" = BehindTheMusicTree/github-workflows
+          echo "sha=$WORKFLOW_SHA" >> "$GITHUB_OUTPUT"
+      - name: Require a main push or release-commit dispatch and a release tag
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DELETED: ${{ github.event.deleted }}
+          RELEASE_COMMIT: ${{ github.event.inputs.release-commit }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+        run: |
+          test "$REF" = refs/heads/main
+          case "$EVENT" in
+            push) test "$DELETED" = false; test -z "$RELEASE_COMMIT" ;;
+            workflow_dispatch) test -n "$RELEASE_COMMIT" || { echo 'release-commit input missing' >&2; exit 1; } ;;
+            *) echo "Unsupported event: $EVENT" >&2; exit 1 ;;
+          esac
+          test -n "$RELEASE_TAG" || { echo 'release-tag is empty: no release tag was created in this run' >&2; exit 1; }
+      - uses: actions/checkout@v5
+        with:
+          # The release commit, not the tag: a tag pointing anywhere else is then rejected.
+          ref: ${{ github.event.inputs.release-commit || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: caller
+      - uses: actions/checkout@v5
+        with:
+          repository: BehindTheMusicTree/github-workflows
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+          path: foundation
+      - name: Fetch the release tag
+        working-directory: caller
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash ../foundation/release/fetch-release-tag.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: dist
+      - name: Verify the registry and publish the GitHub Release
+        working-directory: caller
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          RELEASE_POLICY_PATH: ${{ inputs.release-policy-path }}
+        run: python3 ../foundation/release/github-release.py publish --npm-manifest "$GITHUB_WORKSPACE/dist/npm-manifest.json"

@@ -15,6 +15,7 @@ Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines
   - [Python check](#python-check)
   - [Actionlint](#actionlint)
   - [Python publication](#python-publication)
+  - [npm publication](#npm-publication)
   - [Call Redeployment Webhook](#call-redeployment-webhook)
   - [Set Image Tags On Server](#set-image-tags-on-server)
   - [Sync env to server](#sync-env-to-server)
@@ -281,6 +282,51 @@ Practical notes for a workspace whose root depends on a published member:
   in its default sections (`feat:`, `fix:`, `perf:`, `revert:`) and breaking changes do.
   Use `chore:` for any other change.
 
+### npm publication
+
+Three steps gate the GitHub Release of an npm publisher on the registry, not on job order
+or on `npm publish`'s exit code (npm can accept a version and show it minutes later). The
+complete caller is [`examples/release-please-npm.yml`](examples/release-please-npm.yml):
+
+```
+tag ─► prepare ─► publish ─► finalize ─► release-please
+```
+
+- `prepare`: [`publish-npm.yml`](.github/workflows/publish-npm.yml) validates the tag and
+  release notes, installs with `pnpm install --frozen-lockfile` (the caller's
+  `packageManager`), builds every package of the policy's `outputs.packages`, packs them in
+  policy order and uploads the archives with `npm-manifest.json` (name, file, SHA-512
+  integrity). Inputs: `release-tag`, `release-policy-path`, `artifact-name`, exactly one of
+  `node-version` and `node-version-file`, and `build-env`. Its job limit is 10 minutes.
+- `publish`: a top-level job of the caller, because npm Trusted Publishing is registered
+  against the caller's workflow file. It is the only job with `id-token: write` and runs
+  `release/npm-publication.cjs publish <artifact directory>` from the foundation commit in
+  `prepare`'s `foundation-sha` output. Archives already on npm with the same integrity are
+  skipped. Only `TLOG_CREATE_ENTRY_ERROR` (Sigstore, raised before any registry write) is
+  retried, at most four attempts; any other error fails the job. If npm answers that the
+  version was already published, the helper waits for it and requires the same integrity.
+- `finalize`: [`finalize-npm.yml`](.github/workflows/finalize-npm.yml) (`contents: write`,
+  15-minute limit) requires the manifest to list exactly the policy's packages, then reads
+  each `name@version` from npmjs.org every 15 s for at most 600 s in total. 404, 429, 5xx
+  and network errors are waited out; a different integrity, another 4xx or a malformed
+  answer fails at once. Only when every package matches does it create the GitHub Release.
+
+`build-env` takes one `KEY=value` line per value embedded in a package at build time, for
+example `ORG_NAME=${{ vars.ORG_NAME }}`. Values are exported to the builds and end up in
+published files: never pass secrets. Keys are upper case; `PATH`, `NODE_OPTIONS`,
+`GITHUB_*`, `RUNNER_*`, `ACTIONS_*` and repeated keys fail.
+
+`prepare`, `publish` and `finalize` run with `if: needs.tag.outputs.tag != ''`, and
+`release-please` with `!cancelled() && needs.tag.result == 'success' &&
+(needs.tag.outputs.tag == '' || needs.finalize.result == 'success')`.
+
+On npmjs.com, each package needs a Trusted Publisher naming the caller repository and
+workflow filename, with **Allow npm publish** enabled (otherwise `npm publish` fails with
+`ENEEDAUTH`). To recover, use **Re-run failed jobs**: it reuses `prepare`'s artifact, so
+the bytes do not change. If `finalize` timed out, rerun it once npm shows the version.
+Pin `release-tag.yml`, `publish-npm.yml`, `finalize-npm.yml` and `release-please.yml` to the
+same commit.
+
 ### Org conformance
 
 Required organization check for every repository, run on push and pull request. One job, `org-conformance`, reports two findings (both run even when one fails):
@@ -300,7 +346,7 @@ Required organization check for every repository, run on push and pull request. 
   A workflow triggered only by `workflow_call` must not declare workflow-level concurrency: its callers do.
 - **Shared issue forms**: [`conformance/check-issue-forms.sh`](conformance/check-issue-forms.sh) on the caller's checkout. GitHub replaces the whole organization default folder when a repository has a valid local template or `config.yml` in `.github/ISSUE_TEMPLATE`, so any repository other than `.github` fails on a file there, in `ISSUE_TEMPLATE/` or `docs/ISSUE_TEMPLATE/`, or on `ISSUE_TEMPLATE.md` (root, `docs/` or `.github/`). The `.github` repository must instead keep `bug-report.yml` (type `Bug`, label `needs-triage`), `feature-request.yml` (`Feature`, `needs-triage`), `tracking-issue.yml` (`Task`, `tracking`), `follow-up-action.yml` (`Task`, `follow-up`) as valid single-document YAML forms, and a `config.yml` with `blank_issues_enabled: true`.
 
-Rules and scripts are read at the reusable workflow's own commit (`job.workflow_sha`): the caller's pin selects them. Add `.github/workflows/org-conformance.yml` to the caller, pinned to a github-workflows commit. It may differ from the release pins: [`release/check-workflow-pins.py`](release/check-workflow-pins.py) requires one commit only across the `release-tag`, `release-github`, `release-please` and `publish-python` calls:
+Rules and scripts are read at the reusable workflow's own commit (`job.workflow_sha`): the caller's pin selects them. Add `.github/workflows/org-conformance.yml` to the caller, pinned to a github-workflows commit. It may differ from the release pins: [`release/check-workflow-pins.py`](release/check-workflow-pins.py) requires one commit only across the `release-tag`, `release-github`, `release-please`, `publish-python`, `publish-npm` and `finalize-npm` calls:
 
 ```yaml
 name: Org conformance
@@ -815,7 +861,7 @@ An adopter commits `.github/release-policy.json` using the [schema](release/rele
 
 A repository releasing several independent components (for example `v*` and `graph-v*`) commits one policy file per component and passes `release-policy-path` to one `release-tag.yml` job per policy; GitHub-only publishers take the same input. The path defaults to `.github/release-policy.json`, and `release/github-release.py` reads it from `RELEASE_POLICY_PATH` with the same default.
 
-Use the [caller example](examples/release-tag.yml), replacing its placeholder with a full **merged and reviewed commit SHA**. Every `uses:` of `release-tag.yml`, `release-github.yml`, `release-please.yml` or `publish-python.yml` from this repository in the adopter's `.github/workflows/` must carry that same SHA: the validation job fails, before any tag exists, when one differs. Align pins in a single PR; a bump of the pin is a release-workflow change like any other. Configure `RELEASE_APP_ID` and the explicitly named `RELEASE_APP_PRIVATE_KEY` secret. Install the App on the adopting repository with Contents write permission; select only adopting repositories for organization secrets. Do not pass registry credentials or `secrets: inherit`.
+Use the [caller example](examples/release-tag.yml), replacing its placeholder with a full **merged and reviewed commit SHA**. Every `uses:` of `release-tag.yml`, `release-github.yml`, `release-please.yml`, `publish-python.yml`, `publish-npm.yml` or `finalize-npm.yml` from this repository in the adopter's `.github/workflows/` must carry that same SHA: the validation job fails, before any tag exists, when one differs. Align pins in a single PR; a bump of the pin is a release-workflow change like any other. Configure `RELEASE_APP_ID` and the explicitly named `RELEASE_APP_PRIVATE_KEY` secret. Install the App on the adopting repository with Contents write permission; select only adopting repositories for organization secrets. Do not pass registry credentials or `secrets: inherit`.
 
 Before enabling a caller, configure separate tag rulesets: creation permits the release App; update/deletion protection has no App bypass. The App must have no bypass of `main` protection. PR checks must cover the version and publisher changes before merge. If a repository also requires checks after merge, add those jobs in the caller's push workflow and make the reusable-workflow job depend on their successful completion with `needs`. Those checks must operate on `inputs.release-commit || github.sha` (they must check out that ref, so that a [recovery dispatch](#recovering-a-release-push-that-produced-no-run) checks the release commit; `python-check.yml` takes it as its `ref` input), including reruns after a later push; a check of the latest branch tip is insufficient.
 
@@ -866,18 +912,18 @@ this foundation at an immutable SHA, it can run `release/github-release.py notes
 from its own checkout to validate provenance and extract notes before publishing packages.
 A repository with a non-default policy must set `RELEASE_POLICY_PATH` for that command; otherwise it reads `.github/release-policy.json` and fails on the tag mismatch.
 Its existing GitHub Release owner publishes those notes after every required artifact
-succeeds. The standalone publisher refuses policies listing packages so it cannot bypass
-that ordering. Neither entry point receives the release App key.
+succeeds. `release/github-release.py publish` refuses a policy listing packages unless
+`--npm-manifest` makes it verify the npm registry first, so it cannot bypass that ordering. Neither entry point receives the release App key.
 
-For npm recovery, invoke `node PATH/TO/foundation/release/npm-artifact.cjs PACKAGE VERSION
+npm publishers use the [npm publication](#npm-publication) workflows. A publisher not yet
+migrated can invoke `node PATH/TO/foundation/release/npm-artifact.cjs PACKAGE VERSION
 ARCHIVE` in a step with an `id`, then publish only when `steps.ID.outputs.exists != 'true'`.
 The helper uses npmjs.org, requires stable SemVer, and accepts an existing artifact only
 when its name, version and SHA-512 archive integrity match. Every HTTP error except 404,
-invalid JSON and network failures stop the job. Run this separately for each package in
-publication order, then create the GitHub Release only after all packages succeed. A
-changed build environment or non-reproducible archive may require investigation; an
-existing version alone is never treated as success. Keep this check in the existing
-publisher job and retain its npm OIDC configuration and runtime.
+invalid JSON and network failures stop the job. It reads once, before publication, so it
+does not prove that a published version is visible. A changed build environment or
+non-reproducible archive may require investigation; an existing version alone is never
+treated as success.
 
 ## Release preparation with release-please
 
