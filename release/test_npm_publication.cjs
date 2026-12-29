@@ -135,6 +135,15 @@ test('publish sends only the missing archive, in manifest order', async () => {
   assert.deepEqual(calls.map(call => call[2]), [path.join(dir, 'p1.tgz')]);
 });
 
+test('publish passes npm an absolute path for a relative directory', async () => {
+  // npm reads a bare dir/file.tgz as a GitHub shorthand, not as a file.
+  const content = manifest();
+  const { calls, run } = npm([ok]);
+  const relative = path.relative(process.cwd(), dir);
+  await publication.publish(relative, { ...clockedSleep(), run, fetchImpl: registry(content, new Set()) });
+  assert.deepEqual(calls.map(call => call[2]), [path.resolve(relative, 'p0.tgz')]);
+});
+
 test('publish rejects a modified archive before calling npm', async () => {
   const content = manifest(['@org/first', '@org/second']);
   fs.writeFileSync(path.join(dir, 'p1.tgz'), 'tampered');

@@ -121,7 +121,8 @@ async function publish(directory, options = {}) {
     }
   }
   for (const { name, file, integrity } of manifest.packages) {
-    await publishArchive(name, manifest.version, integrity, path.join(directory, file), context);
+    // Absolute: npm reads a bare dir/file.tgz as a GitHub shorthand, not as a file.
+    await publishArchive(name, manifest.version, integrity, path.resolve(directory, file), context);
   }
 }
 
