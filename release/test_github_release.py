@@ -1,5 +1,7 @@
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -134,6 +136,74 @@ class PublishReleaseTests(unittest.TestCase):
                 patch.dict('os.environ', env), patch('sys.argv', ['github-release.py', 'publish']):
             module.main()
         self.assertEqual(seen, [TAG])
+
+
+class NpmGatedReleaseTests(unittest.TestCase):
+    """main() with the real npm-publication.cjs, a stubbed registry and a recorded GitHub API."""
+
+    PACKAGES = ['@org/first', '@org/second']
+
+    def run_main(self, registry, manifest_names=None, argv=None, packages=None):
+        api = FakeAPI([module.APIError(404), RELEASE])
+        policy = {'tag_prefix': 'v', 'outputs': {'packages': self.PACKAGES if packages is None else packages}}
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory, 'npm-manifest.json')
+            manifest.write_text(json.dumps({'version': '2.3.0', 'packages': [
+                {'name': name, 'file': f'p{index}.tgz', 'integrity': 'sha512-good'}
+                for index, name in enumerate(manifest_names or self.PACKAGES)]}))
+            stub = Path(directory, 'stub.cjs')
+            # A virtual clock makes every pause instantaneous.
+            stub.write_text(f'''let now = 0;
+Date.now = () => now;
+global.setTimeout = (resolve, ms) => {{ now += ms; setImmediate(resolve); }};
+AbortSignal.timeout = () => undefined;
+global.fetch = async url => {{
+  const name = decodeURIComponent(url.split('/')[3]);
+  const integrity = ({json.dumps(registry)})[name];
+  if (!integrity) return {{ status: 404, ok: false }};
+  return {{ status: 200, ok: true, json: async () => ({{ name, version: '2.3.0', dist: {{ integrity }} }}) }};
+}};
+''')
+            env = {'RELEASE_TAG': TAG, 'GITHUB_REPOSITORY': 'o/r', 'GH_TOKEN': 't',
+                   'GITHUB_API_URL': 'https://api.github.com', 'NODE_OPTIONS': f'--require={stub}'}
+            arguments = ['publish', '--npm-manifest', str(manifest)] if argv is None else argv
+            with patch.object(module, 'tag_context', lambda tag: (COMMIT, policy, 'Notes')), \
+                    patch.object(module, 'GitHub', lambda *args: api), \
+                    patch.dict(module.TAGGING, {'existing_commit': lambda api, tag: COMMIT}), \
+                    patch.dict('os.environ', env), patch('sys.argv', ['github-release.py', *arguments]):
+                try:
+                    module.main()
+                except Exception as error:
+                    return api, error
+        return api, None
+
+    def test_creates_the_release_when_every_package_matches(self):
+        api, error = self.run_main({name: 'sha512-good' for name in self.PACKAGES})
+        self.assertIsNone(error)
+        self.assertEqual([call[0] for call in api.calls], ['GET', 'POST'])
+
+    def test_no_release_when_a_package_is_missing_or_differs(self):
+        for registry in ({'@org/first': 'sha512-good'},
+                         {'@org/first': 'sha512-good', '@org/second': 'sha512-other'}):
+            with self.subTest(registry=registry):
+                api, error = self.run_main(registry)
+                self.assertIsInstance(error, module.subprocess.CalledProcessError)
+                self.assertEqual(api.calls, [])
+
+    def test_manifest_must_list_exactly_the_policy_packages(self):
+        registry = {name: 'sha512-good' for name in self.PACKAGES}
+        for names in (['@org/first'], ['@org/first', '@org/other']):
+            with self.subTest(names=names):
+                api, error = self.run_main(registry, manifest_names=names)
+                self.assertIsInstance(error, ValueError)
+                self.assertEqual(api.calls, [])
+
+    def test_package_policy_requires_the_option_and_the_option_requires_packages(self):
+        api, error = self.run_main({}, argv=['publish'])
+        self.assertIsInstance(error, ValueError)
+        api_without, error_without = self.run_main({}, packages=[])
+        self.assertIsInstance(error_without, ValueError)
+        self.assertEqual(api.calls + api_without.calls, [])
 
 
 if __name__ == '__main__':

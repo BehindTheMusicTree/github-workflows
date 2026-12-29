@@ -15,6 +15,7 @@ Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines
   - [Python check](#python-check)
   - [Actionlint](#actionlint)
   - [Python publication](#python-publication)
+  - [npm publication](#npm-publication)
   - [Call Redeployment Webhook](#call-redeployment-webhook)
   - [Set Image Tags On Server](#set-image-tags-on-server)
   - [Sync env to server](#sync-env-to-server)
@@ -280,6 +281,51 @@ Practical notes for a workspace whose root depends on a published member:
   a release PR (verified against the pinned action and real docs commits); types shown
   in its default sections (`feat:`, `fix:`, `perf:`, `revert:`) and breaking changes do.
   Use `chore:` for any other change.
+
+### npm publication
+
+Three steps gate the GitHub Release of an npm publisher on the registry, not on job order
+or on `npm publish`'s exit code (npm can accept a version and show it minutes later). The
+complete caller is [`examples/release-please-npm.yml`](examples/release-please-npm.yml):
+
+```
+tag ─► prepare ─► publish ─► finalize ─► release-please
+```
+
+- `prepare`: [`publish-npm.yml`](.github/workflows/publish-npm.yml) validates the tag and
+  release notes, installs with `pnpm install --frozen-lockfile` (the caller's
+  `packageManager`), builds every package of the policy's `outputs.packages`, packs them in
+  policy order and uploads the archives with `npm-manifest.json` (name, file, SHA-512
+  integrity). Inputs: `release-tag`, `release-policy-path`, `artifact-name`, exactly one of
+  `node-version` and `node-version-file`, and `build-env`. Its job limit is 10 minutes.
+- `publish`: a top-level job of the caller, because npm Trusted Publishing is registered
+  against the caller's workflow file. It is the only job with `id-token: write` and runs
+  `release/npm-publication.cjs publish <artifact directory>` from the foundation commit in
+  `prepare`'s `foundation-sha` output. Archives already on npm with the same integrity are
+  skipped. Only `TLOG_CREATE_ENTRY_ERROR` (Sigstore, raised before any registry write) is
+  retried, at most four attempts; any other error fails the job. If npm answers that the
+  version was already published, the helper waits for it and requires the same integrity.
+- `finalize`: [`finalize-npm.yml`](.github/workflows/finalize-npm.yml) (`contents: write`,
+  15-minute limit) requires the manifest to list exactly the policy's packages, then reads
+  each `name@version` from npmjs.org every 15 s for at most 600 s in total. 404, 429, 5xx
+  and network errors are waited out; a different integrity, another 4xx or a malformed
+  answer fails at once. Only when every package matches does it create the GitHub Release.
+
+`build-env` takes one `KEY=value` line per value embedded in a package at build time, for
+example `ORG_NAME=${{ vars.ORG_NAME }}`. Values are exported to the builds and end up in
+published files: never pass secrets. Keys are upper case; `PATH`, `NODE_OPTIONS`,
+`GITHUB_*`, `RUNNER_*`, `ACTIONS_*` and repeated keys fail.
+
+`prepare`, `publish` and `finalize` run with `if: needs.tag.outputs.tag != ''`, and
+`release-please` with `!cancelled() && needs.tag.result == 'success' &&
+(needs.tag.outputs.tag == '' || needs.finalize.result == 'success')`.
+
+On npmjs.com, each package needs a Trusted Publisher naming the caller repository and
+workflow filename, with **Allow npm publish** enabled (otherwise `npm publish` fails with
+`ENEEDAUTH`). To recover, use **Re-run failed jobs**: it reuses `prepare`'s artifact, so
+the bytes do not change. If `finalize` timed out, rerun it once npm shows the version.
+Pin `release-tag.yml`, `publish-npm.yml`, `finalize-npm.yml` and `release-please.yml` to the
+same commit.
 
 ### Org conformance
 
@@ -866,18 +912,18 @@ this foundation at an immutable SHA, it can run `release/github-release.py notes
 from its own checkout to validate provenance and extract notes before publishing packages.
 A repository with a non-default policy must set `RELEASE_POLICY_PATH` for that command; otherwise it reads `.github/release-policy.json` and fails on the tag mismatch.
 Its existing GitHub Release owner publishes those notes after every required artifact
-succeeds. The standalone publisher refuses policies listing packages so it cannot bypass
-that ordering. Neither entry point receives the release App key.
+succeeds. `release/github-release.py publish` refuses a policy listing packages unless
+`--npm-manifest` makes it verify the npm registry first, so it cannot bypass that ordering. Neither entry point receives the release App key.
 
-For npm recovery, invoke `node PATH/TO/foundation/release/npm-artifact.cjs PACKAGE VERSION
+npm publishers use the [npm publication](#npm-publication) workflows. A publisher not yet
+migrated can invoke `node PATH/TO/foundation/release/npm-artifact.cjs PACKAGE VERSION
 ARCHIVE` in a step with an `id`, then publish only when `steps.ID.outputs.exists != 'true'`.
 The helper uses npmjs.org, requires stable SemVer, and accepts an existing artifact only
 when its name, version and SHA-512 archive integrity match. Every HTTP error except 404,
-invalid JSON and network failures stop the job. Run this separately for each package in
-publication order, then create the GitHub Release only after all packages succeed. A
-changed build environment or non-reproducible archive may require investigation; an
-existing version alone is never treated as success. Keep this check in the existing
-publisher job and retain its npm OIDC configuration and runtime.
+invalid JSON and network failures stop the job. It reads once, before publication, so it
+does not prove that a published version is visible. A changed build environment or
+non-reproducible archive may require investigation; an existing version alone is never
+treated as success.
 
 ## Release preparation with release-please
 

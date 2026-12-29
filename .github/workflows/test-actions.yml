@@ -123,6 +123,6 @@ jobs:
       - name: Verify the PyPI installability action without remote writes
         run: python3 -m unittest discover -s .github/actions/verify-python-install/tests
       - name: Verify npm partial-publication recovery with a simulated registry
-        run: node --test release/test_npm_artifact.cjs
+        run: node --test release/test_npm_artifact.cjs release/test_npm_publication.cjs
       - name: Lint release shell scripts
-        run: shellcheck .github/scripts/release.sh .github/scripts/tests/release.sh release/build-python.sh
+        run: shellcheck .github/scripts/release.sh .github/scripts/tests/release.sh release/build-python.sh release/fetch-release-tag.sh
